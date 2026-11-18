@@ -1,0 +1,11 @@
+# Binaries
+deckhero
+deckhero-*
+*.exe
+*.dmg
+
+# OS artifacts
+.DS_Store
+
+# Go test / cover
+*.out
