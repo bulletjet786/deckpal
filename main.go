@@ -13,15 +13,14 @@ import (
 )
 
 type AppState struct {
-	win          *mygo.Window
-	games        []steam.Game
-	selected     *steam.Game
-	coverBitmap  *ui.Bitmap
-	isRolling    bool
-	statusMsg    string
-	isMock       bool
-	steamRoot    string
-	gamesCount   int
+	win         *mygo.Window
+	games       []steam.Game
+	selected    *steam.Game
+	coverBitmap *ui.Bitmap
+	isRolling   bool
+	statusMsg   string
+	steamRoot   string
+	gamesCount  int
 }
 
 func newAppState() *AppState {
@@ -40,19 +39,17 @@ func (app *AppState) loadGames() {
 			app.steamRoot = root
 			app.games = games
 			app.gamesCount = len(games)
-			app.isMock = false
 			app.statusMsg = fmt.Sprintf("已成功加载 %d 款已安装游戏", len(games))
 			app.pickInitial()
 			return
 		}
 	}
 
-	// Fallback to mock games for local development/testing without installed games
-	app.games = steam.MockGames()
-	app.gamesCount = len(app.games)
-	app.isMock = true
-	app.statusMsg = fmt.Sprintf("未发现本地已安装游戏，已切换为测试演示模式 (%d 款示例)", len(app.games))
-	app.pickInitial()
+	app.games = nil
+	app.gamesCount = 0
+	app.selected = nil
+	app.coverBitmap = nil
+	app.statusMsg = "未检测到已安装的 Steam 游戏，请在 Steam 中安装游戏后刷新"
 }
 
 func (app *AppState) pickInitial() {
@@ -135,11 +132,7 @@ func (app *AppState) view(c *ui.Context) {
 
 			ui.Spacer(c)
 
-			if app.isMock {
-				ui.Badge(c, fmt.Sprintf("演示模式 (%d 款)", app.gamesCount))
-			} else {
-				ui.Badge(c, fmt.Sprintf("本地 Steam 库 (%d 款)", app.gamesCount))
-			}
+			ui.Badge(c, fmt.Sprintf("已安装游戏：%d 款", app.gamesCount))
 		})
 
 		ui.Divider(c)
@@ -210,7 +203,14 @@ func (app *AppState) view(c *ui.Context) {
 					}
 				})
 			} else {
-				ui.Text(c, "游戏库中没有找到游戏").FontSize(18)
+				// Empty state
+				ui.Column(c).Center().Gap(14).Children(func() {
+					ui.Text(c, "📭").FontSize(48)
+					ui.Text(c, "未检测到已安装的 Steam 游戏").FontSize(20).Bold()
+					ui.Text(c, "请确保 Steam 正在运行且已下载安装游戏，然后点击下方刷新").
+						FontSize(13).
+						TextColor(ui.Hex("#8E9297"))
+				})
 			}
 		})
 
@@ -222,27 +222,9 @@ func (app *AppState) view(c *ui.Context) {
 
 			ui.Spacer(c)
 
-			// Reload / switch mode button
-			reloadBtnLabel := "🔄 刷新游戏库"
-			if ui.Button(c, reloadBtnLabel).FontSize(12).Clicked() {
+			// Reload button
+			if ui.Button(c, "🔄 刷新游戏库").FontSize(12).Clicked() {
 				app.loadGames()
-			}
-
-			// Toggle mock mode button for easy testing
-			mockToggleLabel := "切换测试数据"
-			if app.isMock {
-				mockToggleLabel = "尝试读取真实 Steam"
-			}
-			if ui.Button(c, mockToggleLabel).FontSize(12).Clicked() {
-				if app.isMock {
-					app.loadGames()
-				} else {
-					app.games = steam.MockGames()
-					app.gamesCount = len(app.games)
-					app.isMock = true
-					app.statusMsg = "已手动切换到测试演示模式"
-					app.pickInitial()
-				}
 			}
 		})
 	})
@@ -251,7 +233,7 @@ func (app *AppState) view(c *ui.Context) {
 func main() {
 	log.Println("[DeckHero] Initializing app state...")
 	app := newAppState()
-	log.Printf("[DeckHero] Loaded %d games (isMock=%v)\n", app.gamesCount, app.isMock)
+	log.Printf("[DeckHero] Loaded %d games\n", app.gamesCount)
 
 	mygo.App.WhenReady(func() {
 		log.Println("[DeckHero] App is ready, creating window...")
