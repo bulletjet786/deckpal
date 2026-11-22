@@ -68,8 +68,8 @@ SteamOS 采用 A/B 双分区机制与只读根分区（`steamos-readonly`），�
 | 资源类别 | 存放路径 | 权限 / 持久化 | 说明 |
 | :--- | :--- | :--- | :--- |
 | **内核可执行文件** | `~/.local/share/deckhero/bin/mihomo` | `deck` / 跨 OTA 保留 | 内嵌释放的 Linux amd64 二进制，普通用户可随时覆盖升级 |
-| **WebUI 静态资源** | `~/.config/clash/ui/` | `deck` / 跨 OTA 保留 | 解压后的 MetaCubeXD 静态资源（位于 `-d` 目录内以满足 Mihomo `SAFE_PATHS` 安全校验） |
-| **配置文件** | `~/.config/clash/config.yaml` | `deck` / 跨 OTA 保留 | 合并了订阅与 Steam 专用分流规则的最终配置 |
+| **WebUI 静态资源** | `~/.config/deckhero/clash/ui/` | `deck` / 跨 OTA 保留 | 解压后的 MetaCubeXD 静态资源（位于 `-d` 目录内以满足 Mihomo `SAFE_PATHS` 安全校验） |
+| **配置文件** | `~/.config/deckhero/clash/config.yaml` | `deck` / 跨 OTA 保留 | DeckHero 专属命名空间下的订阅与分流配置，卸载时可彻底清空不误伤其他软件 |
 | **系统级 systemd 服务** | `/etc/systemd/system/deckhero-clash.service` | `root` (`755` 目录) / 默认跨 OTA 保留 | 以 `User=root` 托管 Mihomo 生命周期，原生支持 TUN 与 DNS |
 | **Polkit 精准授权规则** | `/etc/polkit-1/rules.d/50-deckhero-service.rules` | `root:polkitd` (`750` 目录) / 经白名单跨 OTA 保留 | 仅放行 `wheel` 组（`deck`）免密管理 `deckhero-clash.service` |
 | **OTA 持久化白名单** | `/etc/atomic-update.conf.d/deckhero.conf` | `root` (`755` 目录) / 默认跨 OTA 保留 | 声明在 SteamOS 系统更新时自动迁移上述 Polkit 规则文件 |
@@ -97,8 +97,8 @@ Wants=network-online.target
 [Service]
 Type=exec
 User=root
-WorkingDirectory=/home/deck/.config/clash
-ExecStart=/home/deck/.local/share/deckhero/bin/mihomo -d /home/deck/.config/clash
+WorkingDirectory=/home/deck/.config/deckhero/clash
+ExecStart=/home/deck/.local/share/deckhero/bin/mihomo -d /home/deck/.config/deckhero/clash
 Restart=on-failure
 RestartSec=3s
 LimitNOFILE=65535
@@ -184,8 +184,8 @@ DeckHero（普通用户）只需检查 `/etc/systemd/system/deckhero-clash.servi
    - 普通用户权限自动执行：`systemctl stop deckhero-clash.service` ➔ 原子替换 `~/.local/share/deckhero/bin/mihomo` ➔ `systemctl start deckhero-clash.service`，无需重新 `setcap` 或授权。
 4. **SteamOS OTA 大版本更新**：
    - 依托 `/etc/atomic-update.conf.d/deckhero.conf` 官方白名单，服务单元与 Polkit 规则 100% 保留。
-5. **彻底卸载**：
-   - 停止并删除 `/etc/systemd/system/deckhero-clash.service`、`/etc/polkit-1/rules.d/50-deckhero-service.rules`、`/etc/atomic-update.conf.d/deckhero.conf` 以及 `~/.local/share/deckhero` 即可完全还原。
+5. **彻底卸载（设置页内置，零残留）**：
+   - 在「⚙️ 设置」页面点击「卸载 DeckHero」（需二次确认防误触），自动清理 `/etc/systemd/system/deckhero-clash.service`、`/etc/polkit-1/rules.d/50-deckhero-service.rules`、`/etc/atomic-update.conf.d/deckhero.conf`、`~/.local/share/applications/deckhero.desktop`、`~/.config/deckhero/` 及 `~/.local/share/deckhero/` 后退出。
 
 ### 3.5 Web 控制面板 (WebUI) 托管与 Steam OpenURL 集成
 

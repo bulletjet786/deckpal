@@ -46,9 +46,11 @@ type AppState struct {
 	hasUserPassword bool
 	clashVersion    string
 	clashMode       string
-	clashLastPing   string
-	subURL          string
-	clashFocus      int // 0=打开控制面板, 1=启停加速, 2=开机自启, 3=导入订阅
+	clashLastPing    string
+	subURL           string
+	clashFocus       int // 0=打开控制面板, 1=启停加速, 2=开机自启, 3=导入订阅
+	settingsFocus    int // 0=添加到 Steam, 1=卸载 DeckHero
+	confirmUninstall bool
 }
 
 func newAppState() *AppState {
@@ -300,6 +302,45 @@ func (app *AppState) triggerSettingsAddToSteam() {
 	}
 }
 
+func (app *AppState) triggerSettingsUninstall() {
+	if runtime.GOOS != "linux" {
+		app.confirmUninstall = false
+		app.statusMsg = "macOS 预览模式：卸载功能仅在 SteamOS 上可用"
+		return
+	}
+	if app.clashConfigured && !app.isDesktopMode {
+		app.confirmUninstall = false
+		app.statusMsg = "已启用网络加速服务，请先切换到桌面模式再点击卸载"
+		return
+	}
+	if !app.confirmUninstall {
+		app.confirmUninstall = true
+		app.statusMsg = "再次点击或按 A 键将彻底卸载 DeckHero（含全部配置），按 B 取消"
+		return
+	}
+	if app.clashBusy {
+		return
+	}
+	app.clashBusy = true
+	app.confirmUninstall = false
+	app.statusMsg = "正在彻底卸载 DeckHero..."
+
+	go func() {
+		desktopPath, _ := steam.GetDesktopEntryPath()
+		err := clash.UninstallAll(desktopPath)
+		if err != nil {
+			if app.win != nil {
+				app.win.Update(func() {
+					app.clashBusy = false
+					app.statusMsg = fmt.Sprintf("卸载失败: %v", err)
+				})
+			}
+			return
+		}
+		os.Exit(0)
+	}()
+}
+
 func (app *AppState) startGamepadPoller() {
 	go func() {
 		ticker := time.NewTicker(16 * time.Millisecond) // 60Hz 采样
@@ -343,6 +384,7 @@ func (app *AppState) startGamepadPoller() {
 				if app.win != nil {
 					app.win.Update(func() {
 						app.currentTab = (app.currentTab + TabCount - 1) % TabCount
+						app.confirmUninstall = false
 						mygo.Haptics.Selection()
 					})
 				}
@@ -353,7 +395,19 @@ func (app *AppState) startGamepadPoller() {
 				if app.win != nil {
 					app.win.Update(func() {
 						app.currentTab = (app.currentTab + 1) % TabCount
+						app.confirmUninstall = false
 						mygo.Haptics.Selection()
+					})
+				}
+			}
+
+			// B 键 (East): 取消卸载二次确认
+			if s.JustPressed(lastState, gamepad.East) {
+				if app.confirmUninstall && app.win != nil {
+					app.win.Update(func() {
+						app.confirmUninstall = false
+						app.statusMsg = "已取消卸载"
+						mygo.Haptics.Light()
 					})
 				}
 			}
@@ -378,7 +432,11 @@ func (app *AppState) startGamepadPoller() {
 								app.triggerClashImportSub()
 							}
 						case TabSettings:
-							app.triggerSettingsAddToSteam()
+							if app.settingsFocus == 0 {
+								app.triggerSettingsAddToSteam()
+							} else {
+								app.triggerSettingsUninstall()
+							}
 						}
 					})
 				}
@@ -427,6 +485,15 @@ func (app *AppState) startGamepadPoller() {
 									app.clashFocus = 0
 									mygo.Haptics.Selection()
 								}
+							}
+						case TabSettings:
+							if goUp && app.settingsFocus > 0 {
+								app.settingsFocus = 0
+								app.confirmUninstall = false
+								mygo.Haptics.Selection()
+							} else if goDown && app.settingsFocus < 1 {
+								app.settingsFocus = 1
+								mygo.Haptics.Selection()
 							}
 						}
 					})
@@ -640,7 +707,11 @@ func (app *AppState) view(c *ui.Context) {
 						renderKeyHint(c, "◀ ▶ ▲ ▼", "选择操作")
 						renderKeyHint(c, "A", "确认执行")
 					case TabSettings:
-						renderKeyHint(c, "A", "添加到 Steam")
+						renderKeyHint(c, "▲ ▼", "选择操作")
+						renderKeyHint(c, "A", "确认执行")
+						if app.confirmUninstall {
+							renderKeyHint(c, "B", "取消")
+						}
 					}
 
 					ui.Spacer(c)
@@ -1078,10 +1149,11 @@ func (app *AppState) viewClash(c *ui.Context) {
 	})
 }
 
-// 设置页面主舞台：居中极简卡片（支持手柄 A 键直接触发）
+// 设置页面主舞台：居中极简卡片（支持手柄 ▲/▼ 选择与 A 键确认）
 func (app *AppState) viewSettings(c *ui.Context) {
 	ui.Column(c).Fill().AlignItems(ui.Center).Padding(12, 0).Children(func() {
 		ui.Column(c).Width(780).Gap(18).Children(func() {
+			// 卡片 1：添加到 Steam 游戏模式
 			ui.Column(c).
 				Radius(16).
 				Background(ui.RGBA(24, 33, 49, 0.88)).
@@ -1096,7 +1168,7 @@ func (app *AppState) viewSettings(c *ui.Context) {
 						TextColor(ui.Hex("#94A3B8"))
 
 					ui.Row(c).Padding(6, 0).Children(func() {
-						if ui.Button(c, "添加到 Steam 游戏模式").
+						addBtn := ui.Button(c, "添加到 Steam 游戏模式").
 							FontSize(15).
 							Bold().
 							Padding(12, 26).
@@ -1106,10 +1178,16 @@ func (app *AppState) viewSettings(c *ui.Context) {
 								To:    ui.Hex("#0068E8"),
 								Angle: 135,
 							}).
-							TextColor(ui.Hex("#FFFFFF")).
-							Border(2.5, ui.Hex("#E0F2FE")).
-							Shadow(0, 0, 20, 0, ui.RGBA(56, 189, 248, 0.60)).
-							Clicked() {
+							TextColor(ui.Hex("#FFFFFF"))
+						if app.settingsFocus == 0 {
+							addBtn.Border(2.5, ui.Hex("#E0F2FE")).
+								Shadow(0, 0, 20, 0, ui.RGBA(56, 189, 248, 0.60))
+						} else {
+							addBtn.Shadow(0, 6, 18, 0, ui.RGBA(26, 159, 255, 0.25))
+						}
+						if addBtn.Clicked() {
+							app.settingsFocus = 0
+							app.confirmUninstall = false
 							app.triggerSettingsAddToSteam()
 							c.Toast(app.statusMsg)
 						}
@@ -1118,6 +1196,75 @@ func (app *AppState) viewSettings(c *ui.Context) {
 					ui.Text(c, "如需移除，请在 Steam 库中右键 DeckHero ➔ 管理 ➔ 从库中移除非 Steam 游戏。").
 						FontSize(12).
 						TextColor(ui.Hex("#64748B"))
+				})
+
+			// 卡片 2：彻底卸载 DeckHero
+			ui.Column(c).
+				Radius(16).
+				Background(ui.RGBA(24, 33, 49, 0.88)).
+				Border(1, ui.RGBA(239, 68, 68, 0.18)).
+				Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.40)).
+				Padding(24).
+				Gap(14).
+				Children(func() {
+					ui.Text(c, "卸载 DeckHero").FontSize(18).Bold().TextColor(ui.Hex("#F8FAFC"))
+					ui.Text(c, "彻底移除程序本体、内核、全部配置（~/.config/deckhero）以及系统网络加速服务，零残留。").
+						FontSize(14).
+						TextColor(ui.Hex("#94A3B8"))
+
+					if runtime.GOOS == "linux" && app.clashConfigured && !app.isDesktopMode {
+						ui.Row(c).
+							Padding(10, 14).
+							Radius(8).
+							Background(ui.RGBA(245, 158, 11, 0.12)).
+							Border(1, ui.RGBA(245, 158, 11, 0.30)).
+							Children(func() {
+								ui.Text(c, "当前已启用系统级网络加速，请切换到「桌面模式」点击卸载以彻底清理系统服务。").
+									FontSize(12).TextColor(ui.Hex("#FCD34D"))
+							})
+					}
+
+					ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(6, 0).Children(func() {
+						uninstallLabel := "卸载 DeckHero"
+						btnBg := ui.RGBA(239, 68, 68, 0.14)
+						btnFg := ui.Hex("#FCA5A5")
+						if app.confirmUninstall {
+							uninstallLabel = "再次点击确认彻底卸载"
+							btnBg = ui.Hex("#DC2626")
+							btnFg = ui.Hex("#FFFFFF")
+						}
+						unBtn := ui.Button(c, uninstallLabel).
+							FontSize(15).
+							Bold().
+							Padding(12, 24).
+							Radius(10).
+							Background(btnBg).
+							TextColor(btnFg)
+						if app.settingsFocus == 1 {
+							unBtn.Border(2.5, ui.Hex("#38BDF8")).
+								Shadow(0, 0, 18, 0, ui.RGBA(56, 189, 248, 0.55))
+						} else {
+							unBtn.Border(1, ui.RGBA(239, 68, 68, 0.35))
+						}
+						if unBtn.Clicked() {
+							app.settingsFocus = 1
+							app.triggerSettingsUninstall()
+						}
+
+						if app.confirmUninstall {
+							if ui.Button(c, "取消").
+								FontSize(14).
+								Padding(12, 18).
+								Radius(10).
+								Background(ui.RGBA(255, 255, 255, 0.08)).
+								Border(1, ui.RGBA(255, 255, 255, 0.14)).
+								TextColor(ui.Hex("#E2E8F0")).
+								Clicked() {
+								app.confirmUninstall = false
+								app.statusMsg = "已取消卸载"
+							}
+						}
+					})
 				})
 		})
 	})

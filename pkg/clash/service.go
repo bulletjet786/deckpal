@@ -31,9 +31,13 @@ func GetWebUIDir() string {
 	return filepath.Join(GetConfigDir(), "ui")
 }
 
-func GetConfigDir() string {
+func GetDeckHeroConfigDir() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "clash")
+	return filepath.Join(home, ".config", "deckhero")
+}
+
+func GetConfigDir() string {
+	return filepath.Join(GetDeckHeroConfigDir(), "clash")
 }
 
 func GetConfigPath() string {
@@ -336,6 +340,53 @@ func DisableService() error {
 	if out, err := exec.Command("systemctl", "disable", ServiceName).CombinedOutput(); err != nil {
 		return fmt.Errorf("取消自启失败: %v (%s)", err, strings.TrimSpace(string(out)))
 	}
+	return nil
+}
+
+// UninstallSystemService removes the system-level systemd unit, polkit rule, and OTA keep-list via pkexec.
+func UninstallSystemService() error {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	if !IsSystemServiceConfigured() {
+		return nil
+	}
+	if !IsDesktopMode() {
+		return fmt.Errorf("已启用网络加速服务，请先切换到桌面模式再点击卸载，以便彻底清理系统服务")
+	}
+
+	script := fmt.Sprintf(`set -e
+systemctl stop %s 2>/dev/null || true
+systemctl disable %s 2>/dev/null || true
+rm -f %s %s %s
+systemctl daemon-reload
+systemctl reset-failed 2>/dev/null || true
+`, ServiceName, ServiceName, SystemServicePath, PolkitRulePath, AtomicUpdateKeepPath)
+
+	if _, err := exec.LookPath("pkexec"); err != nil {
+		return fmt.Errorf("未找到 pkexec，请在桌面模式终端中手动清理系统服务")
+	}
+	if out, err := exec.Command("pkexec", "sh", "-c", script).CombinedOutput(); err != nil {
+		return fmt.Errorf("清理系统服务已取消或失败: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// UninstallAll performs a complete, zero-residue uninstall of DeckHero including configs and system service.
+func UninstallAll(desktopEntryPath string) error {
+	if runtime.GOOS != "linux" {
+		return fmt.Errorf("卸载功能仅在 Linux/SteamOS 上可用")
+	}
+	// 1. Remove system-level service & polkit rules first (aborts cleanly if user cancels pkexec)
+	if err := UninstallSystemService(); err != nil {
+		return err
+	}
+	// 2. Remove desktop entry, entire ~/.config/deckhero, and ~/.local/share/deckhero (including self binary)
+	if desktopEntryPath != "" {
+		_ = os.Remove(desktopEntryPath)
+	}
+	_ = os.RemoveAll(GetDeckHeroConfigDir())
+	_ = os.RemoveAll(GetDeckHeroDir())
 	return nil
 }
 
