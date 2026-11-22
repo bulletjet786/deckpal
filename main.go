@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"runtime"
 	"time"
 
 	"deckhero/pkg/clash"
@@ -49,6 +50,14 @@ func newAppState() *AppState {
 		statusMsg:  "DeckHero 就绪",
 		clashMode:  "规则分流 (Rule)",
 	}
+
+	// 在 Linux/SteamOS 上，静默将内嵌的 mihomo 与 WebUI 解压至 ~/.local/share/deckhero
+	if clash.HasEmbeddedAssets {
+		if err := clash.ExtractAssets(); err != nil {
+			log.Printf("[clash] 资源提取警告: %v", err)
+		}
+	}
+
 	app.loadGames()
 	app.refreshClashStatus()
 	return app
@@ -464,6 +473,14 @@ func (app *AppState) viewClash(c *ui.Context) {
 			FontSize(13).
 			TextColor(ui.Hex("#8E9297"))
 
+		// macOS 本地测试提示栏
+		if runtime.GOOS != "linux" {
+			ui.Row(c).Padding(10, 14).Radius(8).Background(ui.Hex("#1F2430")).Border(1, ui.Hex("#3D4860")).Children(func() {
+				ui.Text(c, "💡 本地 macOS 测试模式: 已自动排除 Linux 内核与前端二进制文件（0 冗余），界面可测试全部排版与手柄按键，systemd 守护进程在 Steam Deck (SteamOS) 上激活。").
+					FontSize(12).TextColor(ui.Hex("#60A5FA"))
+			})
+		}
+
 		// 状态总览卡片
 		ui.Column(c).
 			Radius(10).
@@ -519,6 +536,12 @@ func (app *AppState) viewClash(c *ui.Context) {
 			// 启动/停止服务
 			if !app.clashActive {
 				if ui.Button(c, "⚡ 启动服务 (systemd)").Padding(11, 16).Radius(8).Clicked() {
+					if runtime.GOOS != "linux" {
+						c.Toast("macOS 仅作界面预览，systemd 守护进程仅在 Steam Deck (SteamOS) 上启动")
+						app.statusMsg = "macOS 预览模式: systemd 仅在 Linux 上可用"
+						return
+					}
+					_ = clash.ExtractAssets()
 					_ = clash.InstallService()
 					if err := clash.StartService(); err != nil {
 						app.statusMsg = fmt.Sprintf("启动失败: %v", err)
@@ -531,6 +554,10 @@ func (app *AppState) viewClash(c *ui.Context) {
 				}
 			} else {
 				if ui.Button(c, "🛑 停止服务 (systemd)").Padding(11, 16).Radius(8).Clicked() {
+					if runtime.GOOS != "linux" {
+						c.Toast("macOS 仅作界面预览")
+						return
+					}
 					if err := clash.StopService(); err != nil {
 						app.statusMsg = fmt.Sprintf("停止失败: %v", err)
 					} else {
@@ -544,6 +571,11 @@ func (app *AppState) viewClash(c *ui.Context) {
 			// 开机自启切换
 			if !app.clashEnabled {
 				if ui.Button(c, "📌 设为开机自启").Padding(11, 14).Radius(8).Clicked() {
+					if runtime.GOOS != "linux" {
+						c.Toast("macOS 仅作界面预览，开机自启需在 Steam Deck 上配置")
+						return
+					}
+					_ = clash.ExtractAssets()
 					_ = clash.InstallService()
 					if err := clash.EnableService(); err != nil {
 						app.statusMsg = fmt.Sprintf("设置失败: %v", err)
@@ -555,6 +587,10 @@ func (app *AppState) viewClash(c *ui.Context) {
 				}
 			} else {
 				if ui.Button(c, "❌ 取消自启").Padding(11, 14).Radius(8).Clicked() {
+					if runtime.GOOS != "linux" {
+						c.Toast("macOS 仅作界面预览")
+						return
+					}
 					if err := clash.DisableService(); err != nil {
 						app.statusMsg = fmt.Sprintf("取消失败: %v", err)
 					} else {
@@ -622,6 +658,35 @@ func (app *AppState) viewClash(c *ui.Context) {
 // ----------------- 程序入口 -----------------
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "--extract":
+			log.Println("[DeckHero] Extracting embedded assets...")
+			if err := clash.ExtractAssets(); err != nil {
+				log.Fatalf("[DeckHero] Extract failed: %v", err)
+			}
+			log.Println("[DeckHero] Assets extracted successfully!")
+			return
+		case "--install":
+			log.Println("[DeckHero] Extracting assets and installing clash service...")
+			if err := clash.ExtractAssets(); err != nil {
+				log.Fatalf("[DeckHero] Extract failed: %v", err)
+			}
+			if err := clash.InstallService(); err != nil {
+				log.Fatalf("[DeckHero] Install service failed: %v", err)
+			}
+			log.Println("[DeckHero] Clash service and default config installed successfully!")
+			return
+		case "-h", "--help":
+			fmt.Println("DeckHero - Steam Deck Native Toolbox")
+			fmt.Println("Usage:")
+			fmt.Println("  deckhero            Launch native GUI")
+			fmt.Println("  deckhero --extract  Extract embedded mihomo & webui assets")
+			fmt.Println("  deckhero --install  Install and enable clash.service systemd unit")
+			return
+		}
+	}
+
 	log.Println("[DeckHero] Initializing app state with Clash support...")
 	app := newAppState()
 	log.Printf("[DeckHero] Loaded %d installed Steam games\n", app.gamesCount)

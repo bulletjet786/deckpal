@@ -123,16 +123,21 @@ func EnsureDefaultConfig() error {
 // GenerateServiceUnitContent returns the systemd unit file content.
 func GenerateServiceUnitContent() string {
 	return `[Unit]
-Description=Mihomo / Clash Daemon for Steam Deck (DeckHero Managed)
+Description=DeckHero Mihomo (Clash.Meta) Daemon
 After=network.target
 
 [Service]
-Type=simple
+Type=exec
 WorkingDirectory=%h/.config/clash
 ExecStart=%h/.local/share/deckhero/bin/mihomo -d %h/.config/clash
 Restart=on-failure
-RestartSec=5s
-LimitNOFILE=65536
+RestartSec=3s
+LimitNOFILE=65535
+
+# 优雅停机保证：给予 10 秒关闭连接与释放 TUN 虚拟网卡
+KillMode=control-group
+TimeoutStopSec=10s
+SendSIGKILL=yes
 
 [Install]
 WantedBy=default.target
@@ -202,15 +207,28 @@ func DisableService() error {
 }
 
 // IsServiceActive checks if the clash service is currently active.
+// It checks user systemd, system systemd, or direct external controller API response.
 func IsServiceActive() bool {
 	if runtime.GOOS != "linux" {
 		return false
 	}
-	out, err := exec.Command("systemctl", "--user", "is-active", "clash.service").Output()
-	if err != nil {
-		return false
+	// 1. Check user-level systemd
+	if out, err := exec.Command("systemctl", "--user", "is-active", "clash.service").Output(); err == nil {
+		if strings.TrimSpace(string(out)) == "active" {
+			return true
+		}
 	}
-	return strings.TrimSpace(string(out)) == "active"
+	// 2. Check system-level systemd
+	if out, err := exec.Command("systemctl", "is-active", "clash.service").Output(); err == nil {
+		if strings.TrimSpace(string(out)) == "active" {
+			return true
+		}
+	}
+	// 3. Fallback: check if external controller API is responding
+	if _, ok := CheckController("127.0.0.1", 9090, ""); ok {
+		return true
+	}
+	return false
 }
 
 // IsServiceEnabled checks if the clash service is enabled for auto-start.
@@ -218,16 +236,22 @@ func IsServiceEnabled() bool {
 	if runtime.GOOS != "linux" {
 		return false
 	}
-	out, err := exec.Command("systemctl", "--user", "is-enabled", "clash.service").Output()
-	if err != nil {
-		return false
+	if out, err := exec.Command("systemctl", "--user", "is-enabled", "clash.service").Output(); err == nil {
+		if strings.TrimSpace(string(out)) == "enabled" {
+			return true
+		}
 	}
-	return strings.TrimSpace(string(out)) == "enabled"
+	if out, err := exec.Command("systemctl", "is-enabled", "clash.service").Output(); err == nil {
+		if strings.TrimSpace(string(out)) == "enabled" {
+			return true
+		}
+	}
+	return false
 }
 
 // OpenWebUI launches the web dashboard using Steam OpenURL or default browser.
 func OpenWebUI() error {
-	url := "http://127.0.0.1:9090/ui"
+	url := "http://127.0.0.1:9090/ui/"
 	var cmd *exec.Cmd
 
 	switch runtime.GOOS {
