@@ -28,7 +28,6 @@ type AppState struct {
 	win        *mygo.Window
 	currentTab Tab
 	statusMsg  string
-	steamRoot  string
 
 	// Roulette Module
 	games       []steam.Game
@@ -38,15 +37,13 @@ type AppState struct {
 	gamesCount  int
 
 	// Clash Module
-	clashActive     bool
-	clashEnabled    bool
-	clashConfigured bool
-	clashBusy       bool
-	isDesktopMode   bool
-	hasUserPassword bool
-	clashVersion    string
-	clashMode       string
-	clashLastPing    string
+	clashActive      bool
+	clashEnabled     bool
+	clashConfigured  bool
+	clashBusy        bool
+	isDesktopMode    bool
+	hasUserPassword  bool
+	clashVersion     string
 	subURL           string
 	clashFocus       int // 0=打开控制面板, 1=启停加速, 2=开机自启, 3=手机扫码导入, 4=导入并应用
 	settingsFocus    int // 0=添加到 Steam, 1=卸载 DeckHero
@@ -61,7 +58,6 @@ func newAppState() *AppState {
 	app := &AppState{
 		currentTab:      TabRoulette,
 		statusMsg:       "DeckHero 就绪",
-		clashMode:       "规则分流 (Rule)",
 		clashConfigured: clash.IsSystemServiceConfigured(),
 		isDesktopMode:   clash.IsDesktopMode(),
 		hasUserPassword: clash.HasUserPassword(),
@@ -89,7 +85,6 @@ func (app *AppState) loadGames() {
 	if err == nil {
 		games, err := steam.ScanInstalledGames(root)
 		if err == nil && len(games) > 0 {
-			app.steamRoot = root
 			app.games = games
 			app.gamesCount = len(games)
 			app.statusMsg = fmt.Sprintf("已成功识别 %d 款本地已安装游戏", len(games))
@@ -181,7 +176,7 @@ func (app *AppState) refreshClashStatus() {
 		enabled := clash.IsServiceEnabled()
 
 		// Check REST API
-		ver, apiRunning := clash.CheckController("127.0.0.1", 9090, "deckhero")
+		ver, apiRunning := clash.CheckController("127.0.0.1", 9090, "")
 		versionStr := "未连接"
 		if apiRunning {
 			active = true
@@ -200,11 +195,6 @@ func (app *AppState) refreshClashStatus() {
 				app.clashActive = active
 				app.clashEnabled = enabled
 				app.clashVersion = versionStr
-				if active {
-					app.clashLastPing = "正常"
-				} else {
-					app.clashLastPing = "未就绪"
-				}
 			})
 		}
 	}()
@@ -1441,6 +1431,7 @@ func main() {
 
 	log.Println("[DeckHero] Initializing app state with Clash support...")
 	app := newAppState()
+	defer app.closeQRPush()
 	log.Printf("[DeckHero] Loaded %d installed Steam games\n", app.gamesCount)
 
 	mygo.App.WhenReady(func() {

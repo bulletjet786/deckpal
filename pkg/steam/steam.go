@@ -18,7 +18,7 @@ type Game struct {
 	AppID      string `json:"appid"`
 	Name       string `json:"name"`
 	InstallDir string `json:"installdir"`
-	Path       string `json:"path"`      // Library folder path
+	Path       string `json:"path"`       // Library folder path
 	CoverPath  string `json:"cover_path"` // Path to vertical capsule cover (library_600x900.jpg)
 	HasCover   bool   `json:"has_cover"`
 }

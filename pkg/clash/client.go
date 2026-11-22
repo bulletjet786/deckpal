@@ -17,15 +17,6 @@ type VersionResponse struct {
 	Meta    bool   `json:"meta"`
 }
 
-// ConfigResponse represents Clash /configs response.
-type ConfigResponse struct {
-	Port      int    `json:"port"`
-	SocksPort int    `json:"socks-port"`
-	MixedPort int    `json:"mixed-port"`
-	Mode      string `json:"mode"`
-	LogLevel  string `json:"log-level"`
-}
-
 // CheckController checks if the Clash External Controller API is accessible.
 func CheckController(host string, port int, secret string) (*VersionResponse, bool) {
 	if host == "" {

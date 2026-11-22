@@ -44,11 +44,7 @@ func GetConfigPath() string {
 	return filepath.Join(GetConfigDir(), "config.yaml")
 }
 
-func GetServicePath() string {
-	return SystemServicePath
-}
-
-// EnsureDirectories creates required directories in ~/.local/share/deckhero and ~/.config/clash.
+// EnsureDirectories creates required directories in ~/.local/share/deckhero and ~/.config/deckhero/clash.
 func EnsureDirectories() error {
 	dirs := []string{
 		filepath.Join(GetDeckHeroDir(), "bin"),
