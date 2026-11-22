@@ -600,12 +600,6 @@ func (app *AppState) viewClash(c *ui.Context) {
 					}
 				}
 			}
-
-			// 刷新按钮
-			if ui.Button(c, "🔄 刷新状态").Padding(11, 14).Radius(8).Clicked() {
-				app.refreshClashStatus()
-				c.Toast("已刷新 Clash 运行状态")
-			}
 		})
 	})
 }
