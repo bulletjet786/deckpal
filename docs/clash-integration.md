@@ -108,22 +108,54 @@ sudo setcap cap_net_admin,cap_net_bind_service+ep ~/.local/share/deckhero/bin/mi
 ```
 赋权后，由普通用户运行的 `systemd --user` 启动的 Mihomo 也可自由创建并管理 TUN 网卡，无需每次启动都输入 root 密码。
 
-### 3.5 Web 控制面板与 Steam OpenURL 集成
-1. **内核托管 WebUI**：
-   在 `config.yaml` 中配置：
-   ```yaml
-   external-controller: 127.0.0.1:9090
-   secret: "deckhero"
-   external-ui: "/home/deck/.local/share/deckhero/ui"
-   ```
-2. **Steam 游戏模式唤起**：
-   在 DeckHero 界面中点击「打开 Clash 控制面板」，调用：
-   ```bash
-   steam steam://openurl/http://127.0.0.1:9090/ui
-   ```
-   - SteamOS 游戏模式会无缝呼出内置大屏浏览器覆盖层（Steam Overlay Browser）；
-   - 用户可使用触控屏或右触控板直观进行节点测速、切换节点、查看分流规则；
-   - 点击 Steam 键即可随时在游戏、控制面板与 DeckHero 之间快速切换。
+### 3.5 Web 控制面板 (WebUI) 托管与 Steam OpenURL 集成
+
+#### 3.5.1 服务托管原理（零外部依赖）
+Mihomo (Clash.Meta) 内核本身自带极低开销的静态 HTTP 文件服务器，**完全无需额外运行 Nginx、Caddy 或 Node.js**。
+只需在内核的 `config.yaml` 中配置两行参数：
+```yaml
+external-controller: 127.0.0.1:9090
+secret: "deckhero"
+external-ui: "/home/deck/.local/share/deckhero/ui"
+```
+Mihomo 启动后，会自动读取该目录下的静态网页，并在本地地址 `http://127.0.0.1:9090/ui` 直接对外提供 Web 访问服务。
+
+#### 3.5.2 WebUI 选型与内嵌分发（仅 ~800 KB）
+- **UI 选型**：选用社区专为 Mihomo 优化的现代控制台 **Metacubexd**（或轻量版 **Yacd**）。
+  - 具备极佳的响应式宽屏与触控交互适配，非常适合掌机触屏或触控板盲操；
+  - 纯前端构建产物仅为单套静态 HTML/JS/CSS，**Gzip 压缩后体积仅约 800 KB ~ 1.2 MB**。
+- **与内核一同内嵌释放**：
+  WebUI 静态包通过 `//go:embed` 一并打入 `deckhero` 单个二进制中。首次初始化时，瞬间释放解压至持久化目录 `~/.local/share/deckhero/ui/`，耗时小于 0.05 秒。
+
+#### 3.5.3 规避“网络死锁”困局（100% 离线开箱即用）
+如果像部分工具那样配置 `external-ui-url` 依赖首次联网拉取 WebUI，会陷入严重的**“先有鸡还是先有蛋”**的悖论：
+> 玩家在 Steam Deck 上安装 Clash 本身就是因为受限网络无法访问外网或 GitHub；若连控制面板都要去 GitHub 联网下载，初次配置必然遭遇超时与断流。
+
+因此，**将 800KB 的 WebUI 静态文件随主程序直接内嵌分发**，能够保证在无网络、飞机高铁等严苛场景下，也能实现 **100% 离线可启动、可配置**。
+
+#### 3.5.4 Steam 游戏模式端到端唤起链路
+在 DeckHero 界面中点击「🌐 打开 Clash 控制面板」时：
+```
+[玩家点击 DeckHero 界面上的 "🌐 打开控制面板"]
+                  │
+                  ▼
+[DeckHero 调用指令: steam steam://openurl/http://127.0.0.1:9090/ui]
+                  │
+                  ▼
+[SteamOS 游戏模式弹出内置浏览器覆盖层 (Steam Overlay Browser)]
+                  │
+                  ▼
+[浏览器请求本地 http://127.0.0.1:9090/ui]
+                  │
+                  ▼
+[后台 systemd 托管的 Mihomo 直接返回 ~/.local/share/deckhero/ui/ 里的网页]
+                  │
+                  ▼
+[玩家在掌机触屏/手柄触控板上无缝测速、切换节点、查看分流规则]
+                  │
+                  ▼
+[按掌机物理 STEAM 键，即可随时在游戏、控制面板与 DeckHero 之间瞬间切换]
+```
 
 ### 3.6 针对 SteamOS 的分流规则预设
 在生成的配置文件中，预设优化规则模板：
@@ -156,8 +188,8 @@ AppImage 是 Linux 常见的单文件便携格式，但在此场景下存在两�
   DeckHero 在后续启动时若检测到 `~/.local/share/deckhero/bin/mihomo` 已存在且版本一致，**根本不会触碰该段数据**，物理内存常驻增加量为 **0 MB**，绝不抢占 3A 游戏的 16GB 统一显存。
 - **32KB 极小缓冲区流式解压**：
   初次释放时采用 `gzip.NewReader` 配合 `io.Copy`（32KB 分块流式缓冲），不把大文件载入 Go 堆内存，堆开销仅几十 KB，瞬时完成并自动释放。
-- **体积压缩**：
-  原版 45MB 的 Linux amd64 Mihomo 内核经 Gzip 压缩后仅约 **18MB**，主程序体积增长极小。
+- **体积压缩与综合分发包量级**：
+  原版 45MB 的 Linux amd64 Mihomo 内核经 Gzip 压缩后仅约 **18MB**，WebUI 静态包压缩后仅约 **800KB**；加上 DeckHero 本身约 15MB，**最终交付的单一二进制文件总体积仅约 34MB**，兼顾便携与开箱即用。
 
 ---
 
