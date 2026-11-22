@@ -62,15 +62,17 @@ Steam Deck（搭载 SteamOS，基于 Arch Linux）在大陆及复杂网络环境
 - 只有启用三层 TUN 虚拟网卡，才能无感接管 Steam 商店/社区、创意工坊、第三方启动器（EA/育碧/R星）以及联机游戏 UDP 流量，同时配合规则实现 Steam CDN 满速直连。
 
 ### 3.2 SteamOS 只读文件系统适配与目录规划
-SteamOS 采用 A/B 双分区机制与只读根分区（`steamos-readonly`），系统 OTA 升级会重置 `/usr` 等只读目录，但 **`/home` 与 `/etc`（持久化 overlay）均会在升级后完整保留**。
+SteamOS 采用 A/B 双分区机制与只读根分区（`steamos-readonly`），系统 OTA 升级会重置 `/usr` 等只读目录。
+同时，实机核查 `/usr/lib/rauc/atomic-update-keep.conf` 发现：SteamOS 在 OTA 更新时仅保留 `/etc` 中的官方白名单路径（包含 `/etc/systemd/system/*.service` 与 `/etc/atomic-update.conf.d/*.conf`，**但默认不包含 `/etc/polkit-1/rules.d/`**）。因此必须配合 `/etc/atomic-update.conf.d/deckhero.conf` 声明持久化。
 
-| 资源类别 | 存放路径 | 属主 / 持久化 | 说明 |
+| 资源类别 | 存放路径 | 权限 / 持久化 | 说明 |
 | :--- | :--- | :--- | :--- |
 | **内核可执行文件** | `~/.local/share/deckhero/bin/mihomo` | `deck` / 跨 OTA 保留 | 内嵌释放的 Linux amd64 二进制，普通用户可随时覆盖升级 |
 | **WebUI 静态资源** | `~/.config/clash/ui/` | `deck` / 跨 OTA 保留 | 解压后的 MetaCubeXD 静态资源（位于 `-d` 目录内以满足 Mihomo `SAFE_PATHS` 安全校验） |
 | **配置文件** | `~/.config/clash/config.yaml` | `deck` / 跨 OTA 保留 | 合并了订阅与 Steam 专用分流规则的最终配置 |
-| **系统级 systemd 服务** | `/etc/systemd/system/deckhero-clash.service` | `root` / 跨 OTA 保留 | 以 `User=root` 托管 Mihomo 生命周期，原生支持 TUN 与 DNS |
-| **Polkit 精准授权规则** | `/etc/polkit-1/rules.d/50-deckhero-service.rules` | `root` / 跨 OTA 保留 | 仅放行 `wheel` 组（`deck`）免密管理 `deckhero-clash.service` |
+| **系统级 systemd 服务** | `/etc/systemd/system/deckhero-clash.service` | `root` (`755` 目录) / 默认跨 OTA 保留 | 以 `User=root` 托管 Mihomo 生命周期，原生支持 TUN 与 DNS |
+| **Polkit 精准授权规则** | `/etc/polkit-1/rules.d/50-deckhero-service.rules` | `root:polkitd` (`750` 目录) / 经白名单跨 OTA 保留 | 仅放行 `wheel` 组（`deck`）免密管理 `deckhero-clash.service` |
+| **OTA 持久化白名单** | `/etc/atomic-update.conf.d/deckhero.conf` | `root` (`755` 目录) / 默认跨 OTA 保留 | 声明在 SteamOS 系统更新时自动迁移上述 Polkit 规则文件 |
 
 ### 3.3 权限持久化架构：系统级 `deckhero-clash.service` + 精准 Polkit
 
@@ -136,26 +138,49 @@ polkit.addRule(function(action, subject) {
 - `systemctl start / stop / restart` 触发 `org.freedesktop.systemd1.manage-units`，Polkit 会携带具体服务名 `unit`，规则精确锁定只放行 `deckhero-clash.service`，其他任何系统服务一律拦截。
 - `systemctl enable / disable` 触发 `org.freedesktop.systemd1.manage-unit-files`（systemd 底层该 action 不带 `unit` 参数），可根据安全策略选择放行或在安装阶段默认启用。
 
-#### 3.3.4 DeckHero 控制操作（普通用户免密执行）
+#### 3.3.4 SteamOS OTA 持久化白名单：`/etc/atomic-update.conf.d/deckhero.conf`
+```text
+/etc/polkit-1/rules.d/50-deckhero-service.rules
+```
+由于 SteamOS 的 `rauc` 原子更新默认只迁移 `/etc/atomic-update.conf.d/*.conf` 和 `/etc/systemd/system/*.service`，加上这一行白名单后，每次 SteamOS 系统更新都会自动将 `50-deckhero-service.rules` 无损迁移到新系统分区，永不丢失。
+
+#### 3.3.5 普通用户检测就绪状态（避开 `rules.d` 750 权限限制）
+实机验证 `/etc/polkit-1/rules.d` 目录权限为 **`750 root:polkitd`**，普通用户 `deck` 直接 `os.Stat` 其中的文件会返回 `Permission denied`；而 `/etc/systemd/system` 与 `/etc/atomic-update.conf.d` 均为 **`755 root:root`**（全局可读）。
+
+因此，一次性授权按固定原子顺序写入：
+1. 先写入 `/etc/polkit-1/rules.d/50-deckhero-service.rules`；
+2. 再写入 `/etc/atomic-update.conf.d/deckhero.conf`；
+3. 最后写入 `/etc/systemd/system/deckhero-clash.service` 并执行 `systemctl daemon-reload`。
+
+DeckHero（普通用户）只需检查 `/etc/systemd/system/deckhero-clash.service` 和 `/etc/atomic-update.conf.d/deckhero.conf` 是否均存在，即可在 **0 root 权限** 下 100% 准确判断是否已完成初始化。
+
+#### 3.3.6 DeckHero 控制操作（普通用户免密执行）
 - **启动 / 停止 / 重启**：`systemctl start|stop|restart deckhero-clash.service`
 - **开机自启开关**：`systemctl enable|disable deckhero-clash.service`
 - **状态查询**：`systemctl is-active deckhero-clash.service` / `systemctl is-enabled deckhero-clash.service`
 - **日志排查**：`journalctl -u deckhero-clash.service -n 50 --no-pager`
 
-### 3.4 新用户全生命周期流程 (Onboarding & Lifecycle)
+### 3.4 新用户零脚本体验路径：单文件自举 + 按需双模式引导 (Zero `install.sh`)
 
-1. **首次安装（全生命周期唯一一次 root 授权）**：
-   - 新用户在桌面模式运行一键安装脚本 `install.sh`；
-   - 脚本自动检测 `passwd -S deck`：若全新出厂掌机尚未设置密码，先引导用户设定一次密码（避免桌面 `pkexec` 因无密码卡死）；
-   - 一次性完成：部署 `~/deckhero` ➔ 解压 `mihomo` 与 WebUI ➔ 写入 `/etc/systemd/system/deckhero-clash.service` 与 `/etc/polkit-1/rules.d/50-deckhero-service.rules` ➔ `systemctl daemon-reload` ➔ 自动将 DeckHero 写入 Steam `shortcuts.vdf`（添加到游戏模式）。
-2. **日常使用（桌面模式 & 游戏模式全程 0 弹窗）**：
-   - 即使在没有 Polkit 弹窗代理的游戏模式（Gamescope）下，DeckHero 也能 100% 稳定一键启停加速服务。
+彻底取消传统的 `install.sh` 终端安装脚本，用户只需下载**唯一一个 `deckhero` 单二进制文件**，双击直接进入图形界面：
+
+1. **下载即用，零门槛进入（0 安装步骤）**：
+   - 双击 `deckhero` 立刻打开主界面，**「🎲 游戏抽选」无需任何授权即可畅玩**；
+   - 若用户从 `~/Downloads/` 直接运行，DeckHero 可自动固化副本至 `~/.local/share/deckhero/deckhero` 并生成桌面快捷方式 / 自动写入 Steam `shortcuts.vdf`。
+2. **按需首次授权（双模式智能分支）**：
+   只有当用户切到「🌐 网络加速」并准备启用服务时，才检测是否已配置完成：
+   - **情况 A：已配置完成（`deckhero-clash.service` & `deckhero.conf` 存在）**：
+     无论当前在**游戏模式**还是**桌面模式**，点击「⚡ 启动服务」直接免密秒启（0 弹窗，不触发 `pkexec`）。
+   - **情况 B：尚未配置 + 当前处于游戏模式（Gamescope）**：
+     不卡死、不弹无用错误，界面直接展示清晰引导卡片：*“首次开启网络加速，请先切换到桌面模式打开 DeckHero 完成一次性授权”*。
+   - **情况 C：尚未配置 + 当前处于桌面模式（KDE）**：
+     后台异步检测 `passwd -S deck`（若新机未设密码，先在界面友好提示用户设一个密码），随后异步唤起一次系统原生 `pkexec` 图形密码框，一次性写入上述 3 个 `/etc` 文件并自动启动加速。**此后终身免密，游戏模式亦可自由启停**。
 3. **未来升级 DeckHero / Mihomo 内核（依然 0 弹窗）**：
-   - 普通用户权限自动执行：`systemctl stop deckhero-clash.service` ➔ 原子替换 `~/.local/share/deckhero/bin/mihomo` ➔ `systemctl start deckhero-clash.service`，无需重新 `setcap`。
+   - 普通用户权限自动执行：`systemctl stop deckhero-clash.service` ➔ 原子替换 `~/.local/share/deckhero/bin/mihomo` ➔ `systemctl start deckhero-clash.service`，无需重新 `setcap` 或授权。
 4. **SteamOS OTA 大版本更新**：
-   - `/home` 与 `/etc` 均位于持久化分区，系统升级后服务与 Polkit 规则 100% 保留。
+   - 依托 `/etc/atomic-update.conf.d/deckhero.conf` 官方白名单，服务单元与 Polkit 规则 100% 保留。
 5. **彻底卸载**：
-   - 停止并删除 `/etc/systemd/system/deckhero-clash.service`、`/etc/polkit-1/rules.d/50-deckhero-service.rules` 以及 `~/.local/share/deckhero` 即可完全还原。
+   - 停止并删除 `/etc/systemd/system/deckhero-clash.service`、`/etc/polkit-1/rules.d/50-deckhero-service.rules`、`/etc/atomic-update.conf.d/deckhero.conf` 以及 `~/.local/share/deckhero` 即可完全还原。
 
 ### 3.5 Web 控制面板 (WebUI) 托管与 Steam OpenURL 集成
 
@@ -249,9 +274,9 @@ AppImage 是 Linux 常见的单文件便携格式，但在此场景下存在两�
 - [x] **Mihomo 管理器（`pkg/clash`）**：
   - 条件编译内嵌 Linux amd64 Mihomo 内核与 MetaCubeXD 静态资源；
   - 自动释放至 `~/.local/share/deckhero/bin/mihomo` 与 `~/.config/clash/ui/`。
-- [ ] **系统级 systemd 服务 + 精准 Polkit 安装器**：
-  - 迁移至 `/etc/systemd/system/deckhero-clash.service` 与 `/etc/polkit-1/rules.d/50-deckhero-service.rules`；
-  - 提供面向新用户的 `install.sh` 一键安装脚本（含 `passwd` 检测、服务注册与 Steam 非 Steam 游戏自动添加）。
+- [ ] **系统级 systemd 服务 + 精准 Polkit + 单文件按需引导**：
+  - 迁移至 `/etc/systemd/system/deckhero-clash.service`、`/etc/polkit-1/rules.d/50-deckhero-service.rules` 与 `/etc/atomic-update.conf.d/deckhero.conf`；
+  - 实现 Zero `install.sh` 的单文件双模式按需引导（游戏模式提示切桌面、桌面模式异步 `pkexec` 一次性授权）与自动写入 Steam `shortcuts.vdf`。
 - [x] **Web 唤起入口**：
   - 在 DeckHero 界面中提供「🌐 打开 Web 管理控制台」按钮，调用 `steam://openurl` 呼起。
 - [ ] **订阅导入支持**：
