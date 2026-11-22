@@ -164,21 +164,9 @@ tun:
 	return header.String(), nil
 }
 
-// ImportSubscription downloads, merges, backs up, saves config.yaml, and restarts the service if active.
-func ImportSubscription(subURL string) error {
-	subURL = strings.TrimSpace(subURL)
-	if subURL == "" {
-		return fmt.Errorf("请输入订阅链接")
-	}
-	if !strings.HasPrefix(subURL, "http://") && !strings.HasPrefix(subURL, "https://") {
-		return fmt.Errorf("订阅链接必须以 http:// 或 https:// 开头")
-	}
-
-	raw, err := FetchRemoteSubscription(subURL)
-	if err != nil {
-		return err
-	}
-	merged, err := MergeSubscriptionConfig(raw)
+// ImportRawConfig merges, backs up, saves raw Clash/Mihomo YAML config, and restarts the service if active.
+func ImportRawConfig(rawYAML string) error {
+	merged, err := MergeSubscriptionConfig(rawYAML)
 	if err != nil {
 		return err
 	}
@@ -205,4 +193,21 @@ func ImportSubscription(subURL string) error {
 		return RestartService()
 	}
 	return nil
+}
+
+// ImportSubscription downloads, merges, backs up, saves config.yaml, and restarts the service if active.
+func ImportSubscription(subURL string) error {
+	subURL = strings.TrimSpace(subURL)
+	if subURL == "" {
+		return fmt.Errorf("请输入订阅链接")
+	}
+	if !strings.HasPrefix(subURL, "http://") && !strings.HasPrefix(subURL, "https://") {
+		return fmt.Errorf("订阅链接必须以 http:// 或 https:// 开头")
+	}
+
+	raw, err := FetchRemoteSubscription(subURL)
+	if err != nil {
+		return err
+	}
+	return ImportRawConfig(raw)
 }

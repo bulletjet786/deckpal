@@ -48,9 +48,13 @@ type AppState struct {
 	clashMode       string
 	clashLastPing    string
 	subURL           string
-	clashFocus       int // 0=打开控制面板, 1=启停加速, 2=开机自启, 3=导入订阅
+	clashFocus       int // 0=打开控制面板, 1=启停加速, 2=开机自启, 3=手机扫码导入, 4=导入并应用
 	settingsFocus    int // 0=添加到 Steam, 1=卸载 DeckHero
 	confirmUninstall bool
+	pushServer       *clash.PushServer
+	qrBitmap         *ui.Bitmap
+	qrURL            string
+	qrOpen           bool
 }
 
 func newAppState() *AppState {
@@ -285,6 +289,48 @@ func (app *AppState) triggerClashImportSub() {
 	})
 }
 
+func (app *AppState) openQRPush() {
+	if app.qrOpen {
+		app.closeQRPush()
+		return
+	}
+	ps, err := clash.StartPushServer(func(msg string) {
+		if app.win != nil {
+			app.win.Update(func() {
+				app.closeQRPush()
+				app.statusMsg = msg
+				mygo.Haptics.Selection()
+			})
+		}
+		app.refreshClashStatus()
+	})
+	if err != nil {
+		app.statusMsg = fmt.Sprintf("开启扫码服务失败: %v", err)
+		return
+	}
+	bm, err := ui.DecodeBitmap(ps.QRPng)
+	if err != nil {
+		ps.Close()
+		app.statusMsg = fmt.Sprintf("生成二维码图片失败: %v", err)
+		return
+	}
+	app.pushServer = ps
+	app.qrBitmap = bm
+	app.qrURL = ps.URL
+	app.qrOpen = true
+	app.statusMsg = "请用手机扫描二维码推送订阅链接（与掌机同一 Wi-Fi）"
+}
+
+func (app *AppState) closeQRPush() {
+	if app.pushServer != nil {
+		app.pushServer.Close()
+		app.pushServer = nil
+	}
+	app.qrBitmap = nil
+	app.qrURL = ""
+	app.qrOpen = false
+}
+
 func (app *AppState) triggerSettingsAddToSteam() {
 	if runtime.GOOS != "linux" {
 		app.statusMsg = "macOS 预览模式：此操作仅在 SteamOS 上可用"
@@ -385,6 +431,7 @@ func (app *AppState) startGamepadPoller() {
 					app.win.Update(func() {
 						app.currentTab = (app.currentTab + TabCount - 1) % TabCount
 						app.confirmUninstall = false
+						app.closeQRPush()
 						mygo.Haptics.Selection()
 					})
 				}
@@ -396,17 +443,24 @@ func (app *AppState) startGamepadPoller() {
 					app.win.Update(func() {
 						app.currentTab = (app.currentTab + 1) % TabCount
 						app.confirmUninstall = false
+						app.closeQRPush()
 						mygo.Haptics.Selection()
 					})
 				}
 			}
 
-			// B 键 (East): 取消卸载二次确认
+			// B 键 (East): 取消卸载确认或关闭扫码面板
 			if s.JustPressed(lastState, gamepad.East) {
-				if app.confirmUninstall && app.win != nil {
+				if app.win != nil && (app.confirmUninstall || app.qrOpen) {
 					app.win.Update(func() {
-						app.confirmUninstall = false
-						app.statusMsg = "已取消卸载"
+						if app.qrOpen {
+							app.closeQRPush()
+							app.statusMsg = "已关闭扫码推送服务"
+						}
+						if app.confirmUninstall {
+							app.confirmUninstall = false
+							app.statusMsg = "已取消卸载"
+						}
 						mygo.Haptics.Light()
 					})
 				}
@@ -429,6 +483,8 @@ func (app *AppState) startGamepadPoller() {
 							case 2:
 								app.triggerClashToggleAutoStart()
 							case 3:
+								app.openQRPush()
+							case 4:
 								app.triggerClashImportSub()
 							}
 						case TabSettings:
@@ -463,16 +519,22 @@ func (app *AppState) startGamepadPoller() {
 								}
 							}
 						case TabClash:
-							// 按钮排布：第 1 行 [0, 1, 2]，第 2 行 [3]
+							// 按钮排布：第 1 行 [0, 1, 2]，第 2 行 [3, 4]
 							switch {
 							case goLeft:
 								if app.clashFocus > 0 && app.clashFocus <= 2 {
 									app.clashFocus--
 									mygo.Haptics.Selection()
+								} else if app.clashFocus == 4 {
+									app.clashFocus = 3
+									mygo.Haptics.Selection()
 								}
 							case goRight:
 								if app.clashFocus >= 0 && app.clashFocus < 2 {
 									app.clashFocus++
+									mygo.Haptics.Selection()
+								} else if app.clashFocus == 3 {
+									app.clashFocus = 4
 									mygo.Haptics.Selection()
 								}
 							case goDown:
@@ -481,7 +543,7 @@ func (app *AppState) startGamepadPoller() {
 									mygo.Haptics.Selection()
 								}
 							case goUp:
-								if app.clashFocus == 3 {
+								if app.clashFocus >= 3 {
 									app.clashFocus = 0
 									mygo.Haptics.Selection()
 								}
@@ -706,6 +768,9 @@ func (app *AppState) view(c *ui.Context) {
 					case TabClash:
 						renderKeyHint(c, "◀ ▶ ▲ ▼", "选择操作")
 						renderKeyHint(c, "A", "确认执行")
+						if app.qrOpen {
+							renderKeyHint(c, "B", "关闭二维码")
+						}
 					case TabSettings:
 						renderKeyHint(c, "▲ ▼", "选择操作")
 						renderKeyHint(c, "A", "确认执行")
@@ -1103,21 +1168,79 @@ func (app *AppState) viewClash(c *ui.Context) {
 					})
 				})
 
-			// 原生 UI 订阅导入卡片
+			// 原生 UI 订阅导入卡片（支持手机扫码免打字推送 + 手动粘贴）
 			ui.Column(c).
 				Radius(16).
 				Background(ui.RGBA(24, 33, 49, 0.88)).
 				Border(1, ui.RGBA(255, 255, 255, 0.08)).
 				Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.32)).
 				Padding(24).
-				Gap(12).
+				Gap(14).
 				Children(func() {
-					ui.Text(c, "订阅配置").FontSize(16).Bold().TextColor(ui.Hex("#F8FAFC"))
-					ui.Text(c, "粘贴 Clash / Mihomo 订阅链接，将自动合并加速与 TUN 配置并生效。").
-						FontSize(13).
-						TextColor(ui.Hex("#94A3B8"))
+					ui.Row(c).AlignItems(ui.Center).Children(func() {
+						ui.Column(c).Gap(4).Children(func() {
+							ui.Text(c, "订阅配置").FontSize(16).Bold().TextColor(ui.Hex("#F8FAFC"))
+							ui.Text(c, "推荐用手机扫码推送订阅链接，免去掌机打字；也可直接粘贴链接导入。").
+								FontSize(13).
+								TextColor(ui.Hex("#94A3B8"))
+						})
+						ui.Spacer(c)
 
-					ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(4, 0).Children(func() {
+						qrBtnLabel := "手机扫码导入"
+						if app.qrOpen {
+							qrBtnLabel = "收起二维码"
+						}
+						qrBtn := ui.Button(c, qrBtnLabel).
+							FontSize(14).
+							Bold().
+							Padding(10, 20).
+							Radius(10).
+							Background(ui.RGBA(56, 189, 248, 0.16)).
+							TextColor(ui.Hex("#38BDF8"))
+						if app.clashFocus == 3 {
+							qrBtn.Border(2.5, ui.Hex("#38BDF8")).
+								Shadow(0, 0, 18, 0, ui.RGBA(56, 189, 248, 0.55))
+						} else {
+							qrBtn.Border(1, ui.RGBA(56, 189, 248, 0.35))
+						}
+						if qrBtn.Clicked() {
+							app.clashFocus = 3
+							app.openQRPush()
+						}
+					})
+
+					// 展开的手机扫码推送面板
+					if app.qrOpen && app.qrBitmap != nil {
+						ui.Row(c).
+							AlignItems(ui.Center).
+							Gap(24).
+							Padding(18).
+							Radius(12).
+							Background(ui.RGBA(11, 16, 27, 0.78)).
+							Border(1, ui.RGBA(56, 189, 248, 0.30)).
+							Children(func() {
+								ui.Box(c).
+									Padding(8).
+									Radius(12).
+									Background(ui.Hex("#FFFFFF")).
+									Children(func() {
+										ui.Image(c, app.qrBitmap).Size(168, 168).Fit(ui.Contain)
+									})
+
+								ui.Column(c).Grow(1).Gap(10).Children(func() {
+									ui.Text(c, "手机扫码推送订阅").FontSize(16).Bold().TextColor(ui.Hex("#F8FAFC"))
+									ui.Text(c, "1. 确保手机与 Steam Deck 连接在同一个 Wi-Fi 下").
+										FontSize(13).TextColor(ui.Hex("#CBD5E1"))
+									ui.Text(c, "2. 用手机相机或微信扫描左侧二维码，粘贴订阅链接点发送").
+										FontSize(13).TextColor(ui.Hex("#CBD5E1"))
+									ui.Text(c, "3. 掌机将自动接收、合并配置并重启加速服务").
+										FontSize(13).TextColor(ui.Hex("#CBD5E1"))
+									ui.Text(c, app.qrURL).FontSize(12).TextColor(ui.Hex("#38BDF8"))
+								})
+							})
+					}
+
+					ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(2, 0).Children(func() {
 						ui.TextInput(c, &app.subURL).
 							Placeholder("https://...").
 							Grow(1)
@@ -1133,14 +1256,14 @@ func (app *AppState) viewClash(c *ui.Context) {
 							Radius(10).
 							Background(ui.RGBA(255, 255, 255, 0.10)).
 							TextColor(ui.Hex("#F8FAFC"))
-						if app.clashFocus == 3 {
+						if app.clashFocus == 4 {
 							importBtn.Border(2.5, ui.Hex("#38BDF8")).
 								Shadow(0, 0, 18, 0, ui.RGBA(56, 189, 248, 0.55))
 						} else {
 							importBtn.Border(1, ui.RGBA(255, 255, 255, 0.16))
 						}
 						if importBtn.Clicked() {
-							app.clashFocus = 3
+							app.clashFocus = 4
 							app.triggerClashImportSub()
 						}
 					})
