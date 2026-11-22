@@ -723,16 +723,6 @@ func (app *AppState) viewRoulette(c *ui.Context) {
 									Bold().
 									TextColor(ui.Hex("#38BDF8"))
 							})
-
-						ui.Box(c).
-							Background(ui.RGBA(255, 255, 255, 0.06)).
-							Radius(6).
-							Padding(4, 10).
-							Children(func() {
-								ui.Text(c, fmt.Sprintf("AppID %s", app.selected.AppID)).
-									FontSize(12).
-									TextColor(ui.Hex("#94A3B8"))
-							})
 					})
 
 					// 超大游戏标题
