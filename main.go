@@ -607,51 +607,6 @@ func (app *AppState) viewClash(c *ui.Context) {
 				c.Toast("已刷新 Clash 运行状态")
 			}
 		})
-
-		// 配置文件与路径指引卡片
-		ui.Column(c).
-			Radius(10).
-			Background(ui.Hex("#14171E")).
-			Border(1, ui.Hex("#232834")).
-			Padding(14).
-			Gap(10).
-			Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "⚙️ SteamOS 本地环境路径与配置").FontSize(13).Bold().TextColor(ui.Hex("#1A9FFF"))
-					ui.Spacer(c)
-					if ui.Button(c, "📝 写入/重置 SteamOS 默认规则配置").FontSize(11).Padding(6, 12).Radius(6).Clicked() {
-						if err := clash.InstallService(); err != nil {
-							c.Toast(fmt.Sprintf("写入配置失败: %v", err))
-						} else {
-							c.Toast("已在 ~/.config/clash/config.yaml 写入 SteamOS 优化规则！")
-							app.statusMsg = "已写入 SteamOS 专属配置与 systemd 单元"
-						}
-					}
-				})
-
-				ui.Text(c, fmt.Sprintf("• 内核路径：%s", clash.GetMihomoBinPath())).
-					FontSize(12).
-					TextColor(ui.Hex("#8E9297"))
-				ui.Text(c, fmt.Sprintf("• 配置路径：%s", clash.GetConfigPath())).
-					FontSize(12).
-					TextColor(ui.Hex("#8E9297"))
-				ui.Text(c, fmt.Sprintf("• 服务路径：%s", clash.GetServicePath())).
-					FontSize(12).
-					TextColor(ui.Hex("#8E9297"))
-
-				ui.Divider(c)
-
-				ui.Text(c, "💡 掌机加速小贴士：").FontSize(12).Bold().TextColor(ui.Hex("#C4C9D4"))
-				ui.Text(c, "1. 默认规则已预设 Steam CDN 满速直连，游戏大更新不耗费节点流量。").
-					FontSize(12).
-					TextColor(ui.Hex("#8E9297"))
-				ui.Text(c, "2. Steam 商店、创意工坊、社区卡片与好友列表走智能分流，秒开不转圈。").
-					FontSize(12).
-					TextColor(ui.Hex("#8E9297"))
-				ui.Text(c, "3. 点击上方 Web 管理控制台，随时使用触控屏进行延迟测速和节点自由切换。").
-					FontSize(12).
-					TextColor(ui.Hex("#8E9297"))
-			})
 	})
 }
 

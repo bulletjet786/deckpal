@@ -165,11 +165,63 @@ func InstallService() error {
 	return nil
 }
 
+const PolkitRulePath = "/etc/polkit-1/rules.d/50-deckhero-resolved.rules"
+
+// GeneratePolkitRule returns the one-time polkit rule allowing wheel users to
+// configure systemd-resolved DNS on the TUN interface without repeated prompts.
+func GeneratePolkitRule() string {
+	return `// Allow DeckHero's rootless Mihomo daemon to configure systemd-resolved DNS on TUN interface without password prompts
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("org.freedesktop.resolve1.") === 0 && subject.isInGroup("wheel")) {
+        return polkit.Result.YES;
+    }
+});
+`
+}
+
+// HasOneTimePrivileges checks whether mihomo has TUN capabilities and the polkit rule is installed.
+func HasOneTimePrivileges() bool {
+	if runtime.GOOS != "linux" {
+		return true
+	}
+	// Check polkit rule existence
+	if _, err := os.Stat(PolkitRulePath); err != nil {
+		return false
+	}
+	// Check setcap on mihomo binary
+	out, err := exec.Command("getcap", GetMihomoBinPath()).Output()
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(out), "cap_net_admin")
+}
+
+// EnsureOneTimePrivileges grants TUN capability and installs the polkit rule in a single pkexec prompt.
+// Once applied, DeckHero never needs root authorization again.
+func EnsureOneTimePrivileges() error {
+	if runtime.GOOS != "linux" || HasOneTimePrivileges() {
+		return nil
+	}
+	binPath := GetMihomoBinPath()
+	script := fmt.Sprintf(
+		"setcap cap_net_admin,cap_net_bind_service=+ep %q && cat << 'EOF' > %s\n%sEOF\nchmod 644 %s",
+		binPath, PolkitRulePath, GeneratePolkitRule(), PolkitRulePath,
+	)
+	if _, err := exec.LookPath("pkexec"); err == nil {
+		if err := exec.Command("pkexec", "sh", "-c", script).Run(); err != nil {
+			return fmt.Errorf("one-time privilege setup cancelled or failed: %w", err)
+		}
+		return nil
+	}
+	return fmt.Errorf("pkexec not found; please run setcap and install polkit rule manually once")
+}
+
 // StartService starts the clash service.
 func StartService() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("systemd is only supported on Linux/SteamOS")
 	}
+	_ = EnsureOneTimePrivileges()
 	return exec.Command("systemctl", "--user", "start", "clash.service").Run()
 }
 
