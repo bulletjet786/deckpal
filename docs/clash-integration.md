@@ -131,6 +131,34 @@ sudo setcap cap_net_admin,cap_net_bind_service+ep ~/.local/share/deckhero/bin/mi
 - **Steam 社区与商店分流**：走代理节点，解决图片和个人页面红信、打不开问题；
 - **联机游戏直连/加速**：针对特定联机游戏服务器进行低延迟路由。
 
+### 3.7 分发打包模式与内存开销剖析 (Distribution & Memory Optimization)
+
+#### 3.7.1 为什么不采用 AppImage 分发？
+AppImage 是 Linux 常见的单文件便携格式，但在此场景下存在两个根本性缺陷：
+1. **FUSE 临时挂载与 `systemd` 守护进程生命周期冲突**：
+   - AppImage 运行时通过 FUSE 临时挂载到 `/tmp/.mount_xxxx/`，主程序退出时挂载点即被注销销毁；
+   - 我们的核心诉求是“**退出 DeckHero 后，Clash 依然由 systemd 在后台常驻为游戏加速**”，如果内核在 AppImage 内部，退出后可执行文件直接消失，systemd 守护进程必定失败。
+2. **TUN 模式特权（`setcap`）无法写入**：
+   - TUN 虚拟网卡需要给二进制设置扩展属性：`setcap cap_net_admin,cap_net_bind_service+ep`；
+   - Linux 规范明确禁止在只读 FUSE / SquashFS 镜像内写入 capabilities，AppImage 无法赋予无 root 密码启动 TUN 的权限。
+
+#### 3.7.2 选定方案：Go `//go:embed` 单二进制自释放机制
+采用 Go 原生 `embed.FS` 特性：
+1. **单文件分发**：在构建 DeckHero 时，将预压缩的 `mihomo.gz` 与 WebUI 静态文件通过 `//go:embed` 直接内嵌进主二进制中，用户依然只需下载单个 `deckhero` 即可运行；
+2. **按需释放到常驻路径**：首次配置服务时，DeckHero 自动在用户目录建立 `~/.local/share/deckhero/bin/mihomo`，流式解压释放并设置 `chmod +x`；
+3. **交付 systemd 托管**：`systemd --user` 服务直接指向该持久化路径，彻底解决生命周期与权限问题。
+
+#### 3.7.3 内存占用（RAM）与能耗机理分析
+将数十兆内核打包进 Go 二进制是否会导致 DeckHero 内存暴涨？**答案是完全不会：**
+- **Linux 虚拟内存按需分页 (Demand Paging)**：
+  Go 的 embed 数据存放在可执行文件的 `.rodata`（只读数据段）。Linux 通过 `mmap` 按需调页：**未被主动读取的字节绝不会载入物理内存（RSS）**。
+- **幂等性保障（日常使用 0 内存开销）**：
+  DeckHero 在后续启动时若检测到 `~/.local/share/deckhero/bin/mihomo` 已存在且版本一致，**根本不会触碰该段数据**，物理内存常驻增加量为 **0 MB**，绝不抢占 3A 游戏的 16GB 统一显存。
+- **32KB 极小缓冲区流式解压**：
+  初次释放时采用 `gzip.NewReader` 配合 `io.Copy`（32KB 分块流式缓冲），不把大文件载入 Go 堆内存，堆开销仅几十 KB，瞬时完成并自动释放。
+- **体积压缩**：
+  原版 45MB 的 Linux amd64 Mihomo 内核经 Gzip 压缩后仅约 **18MB**，主程序体积增长极小。
+
 ---
 
 ## 4. 实施阶段与路线图 (Roadmap)
