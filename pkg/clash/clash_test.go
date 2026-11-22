@@ -78,3 +78,32 @@ func TestCheckControllerMock(t *testing.T) {
 		t.Errorf("expected version v1.18.0, got %+v", ver)
 	}
 }
+
+func TestMergeSubscriptionConfig(t *testing.T) {
+	sample := `mixed-port: 9999
+external-controller: 0.0.0.0:1234
+secret: "old"
+proxies:
+  - name: "SG-1"
+    type: direct
+`
+	merged, err := MergeSubscriptionConfig(sample)
+	if err != nil {
+		t.Fatalf("MergeSubscriptionConfig failed: %v", err)
+	}
+	if !strings.Contains(merged, "external-controller: 127.0.0.1:9090") {
+		t.Error("expected DeckHero external-controller")
+	}
+	if !strings.Contains(merged, `external-ui: "ui"`) {
+		t.Error("expected DeckHero external-ui")
+	}
+	if !strings.Contains(merged, "tun:") {
+		t.Error("expected TUN block injected when missing")
+	}
+	if !strings.Contains(merged, `name: "SG-1"`) {
+		t.Error("expected user proxy preserved")
+	}
+	if strings.Contains(merged, "0.0.0.0:1234") {
+		t.Error("expected old external-controller stripped")
+	}
+}

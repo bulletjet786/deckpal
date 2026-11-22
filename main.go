@@ -20,6 +20,7 @@ type Tab int
 const (
 	TabRoulette Tab = iota
 	TabClash
+	TabSettings
 	TabCount
 )
 
@@ -42,9 +43,11 @@ type AppState struct {
 	clashConfigured bool
 	clashBusy       bool
 	isDesktopMode   bool
+	hasUserPassword bool
 	clashVersion    string
 	clashMode       string
 	clashLastPing   string
+	subURL          string
 }
 
 func newAppState() *AppState {
@@ -54,6 +57,7 @@ func newAppState() *AppState {
 		clashMode:       "规则分流 (Rule)",
 		clashConfigured: clash.IsSystemServiceConfigured(),
 		isDesktopMode:   clash.IsDesktopMode(),
+		hasUserPassword: clash.HasUserPassword(),
 	}
 
 	// 在 Linux/SteamOS 上，静默完成免密自举初始化：解压内核/WebUI + 写入桌面快捷方式
@@ -64,7 +68,7 @@ func newAppState() *AppState {
 			}
 		}
 		if exePath, err := os.Executable(); err == nil {
-			_ = steam.EnsureDesktopEntry(exePath)
+			_, _ = steam.EnsureDesktopEntry(exePath)
 		}
 	}
 
@@ -165,6 +169,7 @@ func (app *AppState) refreshClashStatus() {
 	go func() {
 		configured := clash.IsSystemServiceConfigured()
 		desktop := clash.IsDesktopMode()
+		hasPwd := clash.HasUserPassword()
 		active := clash.IsServiceActive()
 		enabled := clash.IsServiceEnabled()
 
@@ -184,6 +189,7 @@ func (app *AppState) refreshClashStatus() {
 			app.win.Update(func() {
 				app.clashConfigured = configured
 				app.isDesktopMode = desktop
+				app.hasUserPassword = hasPwd
 				app.clashActive = active
 				app.clashEnabled = enabled
 				app.clashVersion = versionStr
@@ -365,6 +371,7 @@ func (app *AppState) view(c *ui.Context) {
 				}{
 					{TabRoulette, "🎲 游戏抽选"},
 					{TabClash, "🌐 网络加速"},
+					{TabSettings, "⚙️ 设置"},
 				}
 
 				for _, item := range navTabs {
@@ -397,6 +404,8 @@ func (app *AppState) view(c *ui.Context) {
 					app.viewRoulette(c)
 				case TabClash:
 					app.viewClash(c)
+				case TabSettings:
+					app.viewSettings(c)
 				}
 			})
 		})
@@ -516,6 +525,19 @@ func (app *AppState) viewClash(c *ui.Context) {
 				ui.Row(c).Padding(10, 14).Radius(8).Background(ui.Hex("#2A2212")).Border(1, ui.Hex("#6B4E16")).Children(func() {
 					ui.Text(c, "💡 首次开启网络加速：请先切换到「桌面模式」打开 DeckHero 完成一次授权，之后在游戏模式即可永久免密一键启停。").
 						FontSize(12).TextColor(ui.Hex("#FBBF24"))
+				})
+			} else if !app.hasUserPassword {
+				ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(12, 14).Radius(8).Background(ui.Hex("#2D1619")).Border(1, ui.Hex("#7F1D1D")).Children(func() {
+					ui.Text(c, "⚠️ 检测到当前 Steam Deck 尚未设置用户密码，请先设置密码后再点击授权启动。").
+						FontSize(12).TextColor(ui.Hex("#FCA5A5"))
+					ui.Spacer(c)
+					if ui.Button(c, "🔑 打开系统密码设置").FontSize(12).Padding(6, 12).Radius(6).Clicked() {
+						if err := clash.OpenPasswordSettings(); err != nil {
+							c.Toast(err.Error())
+						} else {
+							c.Toast("已打开系统用户设置，设好密码后返回点击启动即可")
+						}
+					}
 				})
 			} else {
 				ui.Row(c).Padding(10, 14).Radius(8).Background(ui.Hex("#1A2433")).Border(1, ui.Hex("#2E4A6F")).Children(func() {
@@ -642,6 +664,83 @@ func (app *AppState) viewClash(c *ui.Context) {
 				}
 			}
 		})
+
+		// 原生 UI 订阅导入区
+		ui.Column(c).
+			Radius(10).
+			Background(ui.Hex("#191D26")).
+			Border(1, ui.Hex("#2A3140")).
+			Padding(16).
+			Gap(10).
+			Children(func() {
+				ui.Text(c, "📥 导入订阅链接").FontSize(14).Bold()
+				ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+					ui.TextInput(c, &app.subURL).
+						Placeholder("粘贴 Clash / Mihomo 订阅地址 (https://...)").
+						Grow(1)
+
+					importLabel := "导入并应用"
+					if app.clashBusy {
+						importLabel = "导入中..."
+					}
+					if ui.PrimaryButton(c, importLabel).Padding(9, 16).Radius(8).Clicked() {
+						urlStr := app.subURL
+						app.runClashAction("正在拉取并合并订阅配置...", "订阅导入成功并已应用", func() error {
+							return clash.ImportSubscription(urlStr)
+						})
+					}
+				})
+			})
+	})
+}
+
+// 设置页面主舞台
+func (app *AppState) viewSettings(c *ui.Context) {
+	ui.Column(c).Fill().Gap(16).Children(func() {
+		ui.Text(c, "⚙️ 应用设置").FontSize(20).Bold()
+		ui.Text(c, "管理 DeckHero 与 SteamOS 游戏模式的集成选项。").
+			FontSize(13).
+			TextColor(ui.Hex("#8E9297"))
+
+		// Steam 游戏模式集成卡片
+		ui.Column(c).
+			Radius(10).
+			Background(ui.Hex("#191D26")).
+			Border(1, ui.Hex("#2A3140")).
+			Padding(16).
+			Gap(12).
+			Children(func() {
+				ui.Text(c, "🎮 Steam 游戏模式集成").FontSize(15).Bold()
+				ui.Text(c, "调用 SteamOS 官方接口将 DeckHero 添加到「非 Steam 游戏」库，之后即可在游戏模式直接启动并用手柄操作。").
+					FontSize(12).
+					TextColor(ui.Hex("#A0A5B1"))
+
+				ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+					if ui.PrimaryButton(c, "🎮 添加到 Steam 游戏模式").Padding(10, 18).Radius(8).Clicked() {
+						if runtime.GOOS != "linux" {
+							c.Toast("macOS 预览模式：此操作仅在 SteamOS 上可用")
+							return
+						}
+						exePath, err := os.Executable()
+						if err != nil {
+							app.statusMsg = fmt.Sprintf("定位程序路径失败: %v", err)
+							c.Toast("定位程序路径失败")
+							return
+						}
+						if err := steam.AddToSteam(exePath); err != nil {
+							app.statusMsg = fmt.Sprintf("添加失败: %v", err)
+							c.Toast(fmt.Sprintf("添加失败: %v", err))
+						} else {
+							app.statusMsg = "已向 Steam 发送添加 DeckHero 请求"
+							c.Toast("已添加到 Steam「非 Steam 游戏」库！")
+						}
+					}
+				})
+
+				ui.Text(c, "提示：如需移除，请在 Steam 库中右键 DeckHero ➔ 管理 ➔ 从库中移除非 Steam 游戏。").
+					FontSize(12).
+					TextColor(ui.Hex("#8E9297"))
+			})
 	})
 }
 
@@ -669,12 +768,10 @@ func main() {
 			if err != nil {
 				log.Fatalf("[DeckHero] Failed to locate executable: %v", err)
 			}
-			_ = steam.EnsureDesktopEntry(exePath)
-			count, err := steam.RegisterDeckHeroInSteam("", exePath)
-			if err != nil {
-				log.Fatalf("[DeckHero] Failed to register in Steam: %v", err)
+			if err := steam.AddToSteam(exePath); err != nil {
+				log.Fatalf("[DeckHero] Failed to add to Steam: %v", err)
 			}
-			log.Printf("[DeckHero] Steam shortcuts updated for %d account(s)!\n", count)
+			log.Println("[DeckHero] Added DeckHero to Steam via steamos-add-to-steam!")
 			return
 		case "-h", "--help":
 			fmt.Println("DeckHero - Steam Deck Native Toolbox")
@@ -682,7 +779,7 @@ func main() {
 			fmt.Println("  deckhero                 Launch native GUI")
 			fmt.Println("  deckhero --extract       Extract embedded mihomo & webui assets")
 			fmt.Println("  deckhero --setup-service One-time setup of deckhero-clash.service & polkit rule")
-			fmt.Println("  deckhero --add-to-steam  Add DeckHero as a Non-Steam Game in shortcuts.vdf")
+			fmt.Println("  deckhero --add-to-steam  Add DeckHero as a Non-Steam Game via steamos-add-to-steam")
 			return
 		}
 	}

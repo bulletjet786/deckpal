@@ -166,18 +166,20 @@ DeckHero（普通用户）只需检查 `/etc/systemd/system/deckhero-clash.servi
 
 1. **双击安装，零命令行（`scripts/DeckHeroInstaller.desktop`）**：
    - 用户只需下载 ~1KB 的 `DeckHeroInstaller.desktop` 双击确认；
-   - 安装器弹出 SteamOS 原生 `zenity` 进度条，多源回退下载最新版 `deckhero` 到 `~/.local/share/deckhero/deckhero` 并赋予 `+x`；
-   - 自动调用 `deckhero --add-to-steam` 将自身写入 Steam `shortcuts.vdf`（加入游戏模式「非 Steam 游戏」库）并生成开始菜单快捷方式，随后立刻拉起 DeckHero 主界面；
+   - 安装器弹出 SteamOS 原生 `zenity` 进度条，从国内下载源（当前占位 `https://example.com/deckhero-linux`）拉取最新版 `deckhero` 到 `~/.local/share/deckhero/deckhero` 并赋予 `+x`；
+   - 启动前自动结束旧进程（`pkill -x deckhero` 防止更新双开），随后直接拉起 DeckHero 主界面；
    - 再次双击 `DeckHeroInstaller.desktop` 即可原地无缝更新到最新版，配置与权限 100% 保留。
-2. **下载即用，按需首次授权（双模式智能分支）**：
+2. **设置页一键集成游戏模式（官方 `steamos-add-to-steam`）**：
+   - 新增「⚙️ 设置」标签页，提供「🎮 添加到 Steam 游戏模式」按钮，调用 Valve 官方 `/usr/bin/steamos-add-to-steam` 注册，立刻生效且零损坏风险；
+   - 不提供自动移除开关，下方附简洁提示引导用户在 Steam 库中自行移除。
+3. **下载即用，按需首次授权 + 原生 UI 导入订阅**：
    - **「🎲 游戏抽选」无需任何授权立即可玩**；
-   - 仅当用户切到「🌐 网络加速」并准备启用服务时，检测是否已配置完成：
-     - **情况 A：已配置完成（`deckhero-clash.service` & `deckhero.conf` 存在）**：
-       无论当前在**游戏模式**还是**桌面模式**，点击「⚡ 启动服务」直接免密秒启（0 弹窗，不触发 `pkexec`）。
-     - **情况 B：尚未配置 + 当前处于游戏模式（Gamescope）**：
-       不卡死、不弹无用错误，界面直接展示清晰引导卡片：*“首次开启网络加速，请先切换到桌面模式打开 DeckHero 完成一次性授权”*。
-     - **情况 C：尚未配置 + 当前处于桌面模式（KDE）**：
-       后台异步检测 `passwd -S deck`（若新机未设密码，先友好提示用户设一个密码），随后异步唤起一次系统原生 `pkexec` 图形密码框，一次性写入上述 3 个 `/etc` 文件并自动启动加速。**此后终身免密，游戏模式亦可自由启停**。
+   - 切到「🌐 网络加速」后：
+     - **已配置完成**：桌面模式与游戏模式均直接免密秒启（0 弹窗）；
+     - **未配置 + 游戏模式**：界面清晰提示切换到桌面模式完成一次授权；
+     - **未配置 + 桌面模式**：若新机无密码，展示醒目红色警告卡片 +「🔑 打开系统密码设置」一键跳转 KDE 用户设置；已设密码则异步弹 1 次 `pkexec` 完成授权并启动；
+   - **原生 UI 订阅导入**：直接在 Clash 页面提供订阅链接输入框与「导入并应用」按钮，自动合并 `external-controller` / `external-ui: "ui"` / `tun` 配置并热重启服务；
+   - **Web 控制台双模式分流**：桌面模式用 `xdg-open` 打开系统默认浏览器，游戏模式用 `steam://openurl` 唤起大屏内置浏览器。
 3. **未来升级 DeckHero / Mihomo 内核（依然 0 弹窗）**：
    - 普通用户权限自动执行：`systemctl stop deckhero-clash.service` ➔ 原子替换 `~/.local/share/deckhero/bin/mihomo` ➔ `systemctl start deckhero-clash.service`，无需重新 `setcap` 或授权。
 4. **SteamOS OTA 大版本更新**：

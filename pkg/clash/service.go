@@ -367,15 +367,32 @@ func IsServiceEnabled() bool {
 	return false
 }
 
-// OpenWebUI launches the web dashboard using Steam OpenURL or default browser.
+// OpenPasswordSettings launches KDE Plasma User settings so new Steam Deck users can set a password.
+func OpenPasswordSettings() error {
+	if runtime.GOOS != "linux" {
+		return fmt.Errorf("仅在 SteamOS 桌面模式下可用")
+	}
+	if _, err := exec.LookPath("systemsettings"); err == nil {
+		return exec.Command("systemsettings", "kcm_users").Start()
+	}
+	if _, err := exec.LookPath("systemsettings5"); err == nil {
+		return exec.Command("systemsettings5", "kcm_users").Start()
+	}
+	return fmt.Errorf("未找到 KDE 系统设置，请在终端执行 passwd 设置密码")
+}
+
+// OpenWebUI launches the web dashboard:
+// - In SteamOS Desktop Mode: opens in system default browser (xdg-open) for best UX.
+// - In SteamOS Gaming Mode: opens via Steam Overlay Browser (steam://openurl).
 func OpenWebUI() error {
 	url := "http://127.0.0.1:9090/ui/"
 	var cmd *exec.Cmd
 
 	switch runtime.GOOS {
 	case "linux":
-		// On Steam Deck, try steam openurl first
-		if _, err := exec.LookPath("steam"); err == nil {
+		if IsDesktopMode() {
+			cmd = exec.Command("xdg-open", url)
+		} else if _, err := exec.LookPath("steam"); err == nil {
 			cmd = exec.Command("steam", "steam://openurl/"+url)
 		} else {
 			cmd = exec.Command("xdg-open", url)
