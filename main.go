@@ -391,17 +391,6 @@ func (app *AppState) startGamepadPoller() {
 				}
 			}
 
-			// X 键 (West): 刷新游戏库与网络状态
-			if s.JustPressed(lastState, gamepad.West) {
-				if app.win != nil {
-					app.win.Update(func() {
-						app.loadGames()
-						app.refreshClashStatus()
-						mygo.Haptics.Light()
-					})
-				}
-			}
-
 			// 方向键 / 左摇杆导航
 			if goLeft || goRight || goUp || goDown {
 				if app.win != nil {
@@ -653,7 +642,6 @@ func (app *AppState) view(c *ui.Context) {
 					case TabSettings:
 						renderKeyHint(c, "A", "添加到 Steam")
 					}
-					renderKeyHint(c, "X", "刷新")
 
 					ui.Spacer(c)
 
@@ -810,7 +798,7 @@ func (app *AppState) viewRoulette(c *ui.Context) {
 				Border(1, ui.RGBA(255, 255, 255, 0.08)).
 				Children(func() {
 					ui.Text(c, "未检测到已安装的 Steam 游戏").FontSize(22).Bold().TextColor(ui.Hex("#F8FAFC"))
-					ui.Text(c, "请确保 Steam 已安装游戏，然后按 X 键刷新游戏库").
+					ui.Text(c, "请先在 Steam 中安装游戏后重新打开 DeckHero").
 						FontSize(14).
 						TextColor(ui.Hex("#94A3B8"))
 				})
