@@ -1149,6 +1149,12 @@ func (app *AppState) viewSettings(c *ui.Context) {
 // ----------------- 程序入口 -----------------
 
 func main() {
+	// 防止 SteamOS 游戏模式注入 GTK_IM_MODULE=Steam 后，mygo 窗口首次获焦即触发
+	// gtk_im_context_focus_in 导致一打开应用就弹出虚拟键盘/输入法框。
+	if runtime.GOOS == "linux" {
+		_ = os.Setenv("GTK_IM_MODULE", "gtk-im-context-simple")
+	}
+
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "--extract":
