@@ -463,7 +463,6 @@ func (app *AppState) navigateGame(offset int) {
 	newIdx := (currentIdx + offset + len(app.games)) % len(app.games)
 	app.selected = &app.games[newIdx]
 	app.loadCover(app.selected)
-	app.statusMsg = fmt.Sprintf("已切换到《%s》", app.selected.Name)
 	mygo.Haptics.Selection()
 }
 
