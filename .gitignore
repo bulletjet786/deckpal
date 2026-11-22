@@ -9,3 +9,4 @@ deckhero-*
 
 # Go test / cover
 *.out
+*.log

@@ -104,9 +104,10 @@ func TestFindLibraryFolders(t *testing.T) {
 }
 
 func TestPickRandomGame(t *testing.T) {
-	games := MockGames()
-	if len(games) == 0 {
-		t.Fatal("MockGames returned empty slice")
+	games := []Game{
+		{AppID: "1001", Name: "Game One"},
+		{AppID: "1002", Name: "Game Two"},
+		{AppID: "1003", Name: "Game Three"},
 	}
 
 	picked1 := PickRandomGame(games, "")
@@ -119,7 +120,7 @@ func TestPickRandomGame(t *testing.T) {
 	if picked2 == nil {
 		t.Fatal("expected picked game, got nil")
 	}
-	if len(games) > 1 && picked2.AppID == picked1.AppID {
+	if picked2.AppID == picked1.AppID {
 		t.Errorf("expected different game when excluding %s", picked1.AppID)
 	}
 }
