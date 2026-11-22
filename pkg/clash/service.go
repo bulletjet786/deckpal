@@ -20,7 +20,7 @@ func GetMihomoBinPath() string {
 }
 
 func GetWebUIDir() string {
-	return filepath.Join(GetDeckHeroDir(), "ui")
+	return filepath.Join(GetConfigDir(), "ui")
 }
 
 func GetConfigDir() string {
@@ -59,14 +59,13 @@ func EnsureDirectories() error {
 
 // GenerateDefaultConfig returns an optimized default config.yaml for SteamOS.
 func GenerateDefaultConfig() string {
-	uiDir := GetWebUIDir()
-	return fmt.Sprintf(`mixed-port: 7890
+	return `mixed-port: 7890
 allow-lan: false
 mode: rule
 log-level: info
 external-controller: 127.0.0.1:9090
 secret: "deckhero"
-external-ui: "%s"
+external-ui: "ui"
 
 dns:
   enable: true
@@ -108,7 +107,7 @@ rules:
   - DOMAIN-SUFFIX,steamcommunity.com,PROXY
   - DOMAIN-SUFFIX,steampowered.com,PROXY
   - MATCH,DIRECT
-`, uiDir)
+`
 }
 
 // EnsureDefaultConfig creates config.yaml if not already present.
