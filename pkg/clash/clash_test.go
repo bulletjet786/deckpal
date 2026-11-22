@@ -27,11 +27,28 @@ func TestGenerateDefaultConfig(t *testing.T) {
 
 func TestGenerateServiceUnitContent(t *testing.T) {
 	unit := GenerateServiceUnitContent()
-	if !strings.Contains(unit, "ExecStart=%h/.local/share/deckhero/bin/mihomo") {
-		t.Error("expected mihomo path in service unit")
+	if !strings.Contains(unit, "User=root") {
+		t.Error("expected User=root in system service unit")
 	}
-	if !strings.Contains(unit, "WantedBy=default.target") {
-		t.Error("expected default.target in service unit")
+	if !strings.Contains(unit, GetMihomoBinPath()) {
+		t.Errorf("expected mihomo path %s in service unit", GetMihomoBinPath())
+	}
+	if !strings.Contains(unit, "WantedBy=multi-user.target") {
+		t.Error("expected multi-user.target in system service unit")
+	}
+}
+
+func TestGeneratePolkitAndAtomicKeep(t *testing.T) {
+	rule := GeneratePolkitRule()
+	if !strings.Contains(rule, ServiceName) {
+		t.Errorf("expected %s in polkit rule", ServiceName)
+	}
+	if !strings.Contains(rule, "org.freedesktop.systemd1.manage-units") {
+		t.Error("expected manage-units in polkit rule")
+	}
+	keep := GenerateAtomicUpdateKeep()
+	if strings.TrimSpace(keep) != PolkitRulePath {
+		t.Errorf("expected atomic keep path %s, got %q", PolkitRulePath, keep)
 	}
 }
 

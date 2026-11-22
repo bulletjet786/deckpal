@@ -4,9 +4,17 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
+)
+
+const (
+	ServiceName          = "deckhero-clash.service"
+	SystemServicePath    = "/etc/systemd/system/deckhero-clash.service"
+	PolkitRulePath       = "/etc/polkit-1/rules.d/50-deckhero-service.rules"
+	AtomicUpdateKeepPath = "/etc/atomic-update.conf.d/deckhero.conf"
 )
 
 // Default paths for SteamOS / Linux.
@@ -32,13 +40,8 @@ func GetConfigPath() string {
 	return filepath.Join(GetConfigDir(), "config.yaml")
 }
 
-func GetServiceDir() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "systemd", "user")
-}
-
 func GetServicePath() string {
-	return filepath.Join(GetServiceDir(), "clash.service")
+	return SystemServicePath
 }
 
 // EnsureDirectories creates required directories in ~/.local/share/deckhero and ~/.config/clash.
@@ -47,7 +50,6 @@ func EnsureDirectories() error {
 		filepath.Join(GetDeckHeroDir(), "bin"),
 		GetWebUIDir(),
 		GetConfigDir(),
-		GetServiceDir(),
 	}
 	for _, d := range dirs {
 		if err := os.MkdirAll(d, 0755); err != nil {
@@ -64,7 +66,7 @@ allow-lan: false
 mode: rule
 log-level: info
 external-controller: 127.0.0.1:9090
-secret: "deckhero"
+secret: ""
 external-ui: "ui"
 
 dns:
@@ -119,16 +121,19 @@ func EnsureDefaultConfig() error {
 	return os.WriteFile(cfgPath, []byte(GenerateDefaultConfig()), 0644)
 }
 
-// GenerateServiceUnitContent returns the systemd unit file content.
+// GenerateServiceUnitContent returns the system-level systemd unit file content.
+// Uses explicit absolute paths because User=root would expand %h to /root.
 func GenerateServiceUnitContent() string {
-	return `[Unit]
+	return fmt.Sprintf(`[Unit]
 Description=DeckHero Mihomo (Clash.Meta) Daemon
-After=network.target
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=exec
-WorkingDirectory=%h/.config/clash
-ExecStart=%h/.local/share/deckhero/bin/mihomo -d %h/.config/clash
+User=root
+WorkingDirectory=%s
+ExecStart=%s -d %s
 Restart=on-failure
 RestartSec=3s
 LimitNOFILE=65535
@@ -139,163 +144,225 @@ TimeoutStopSec=10s
 SendSIGKILL=yes
 
 [Install]
-WantedBy=default.target
-`
+WantedBy=multi-user.target
+`, GetConfigDir(), GetMihomoBinPath(), GetConfigDir())
 }
 
-// InstallService installs the systemd --user unit file and reloads systemd.
-func InstallService() error {
-	if err := EnsureDirectories(); err != nil {
-		return err
-	}
-	if err := EnsureDefaultConfig(); err != nil {
-		return err
-	}
-
-	servicePath := GetServicePath()
-	if err := os.WriteFile(servicePath, []byte(GenerateServiceUnitContent()), 0644); err != nil {
-		return fmt.Errorf("failed to write service unit file: %w", err)
-	}
-
-	if runtime.GOOS == "linux" {
-		if err := exec.Command("systemctl", "--user", "daemon-reload").Run(); err != nil {
-			return fmt.Errorf("systemctl --user daemon-reload failed: %w", err)
-		}
-	}
-	return nil
-}
-
-const PolkitRulePath = "/etc/polkit-1/rules.d/50-deckhero-resolved.rules"
-
-// GeneratePolkitRule returns the one-time polkit rule allowing wheel users to
-// configure systemd-resolved DNS on the TUN interface without repeated prompts.
+// GeneratePolkitRule returns the scoped polkit rule allowing wheel users to
+// manage deckhero-clash.service without password prompts.
 func GeneratePolkitRule() string {
-	return `// Allow DeckHero's rootless Mihomo daemon to configure systemd-resolved DNS on TUN interface without password prompts
+	return `// Allow wheel group (deck) to manage deckhero-clash.service without password prompts
 polkit.addRule(function(action, subject) {
-    if (action.id.indexOf("org.freedesktop.resolve1.") === 0 && subject.isInGroup("wheel")) {
+    if (!subject.isInGroup("wheel")) {
+        return;
+    }
+    if (action.id === "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") === "deckhero-clash.service") {
+        return polkit.Result.YES;
+    }
+    if (action.id === "org.freedesktop.systemd1.manage-unit-files") {
         return polkit.Result.YES;
     }
 });
 `
 }
 
-// HasOneTimePrivileges checks whether mihomo has TUN capabilities and the polkit rule is installed.
-func HasOneTimePrivileges() bool {
+// GenerateAtomicUpdateKeep returns the SteamOS OTA keep-list entry preserving the polkit rule.
+func GenerateAtomicUpdateKeep() string {
+	return PolkitRulePath + "\n"
+}
+
+// IsSystemServiceConfigured checks whether the one-time system service & OTA keep-list are in place.
+// Both /etc/systemd/system and /etc/atomic-update.conf.d are 755 world-readable, avoiding /etc/polkit-1/rules.d (750).
+func IsSystemServiceConfigured() bool {
 	if runtime.GOOS != "linux" {
 		return true
 	}
-	// Check polkit rule existence
-	if _, err := os.Stat(PolkitRulePath); err != nil {
+	if _, err := os.Stat(SystemServicePath); err != nil {
 		return false
 	}
-	// Check setcap on mihomo binary
-	out, err := exec.Command("getcap", GetMihomoBinPath()).Output()
+	if _, err := os.Stat(AtomicUpdateKeepPath); err != nil {
+		return false
+	}
+	return true
+}
+
+// IsDesktopMode detects whether the app is running inside a desktop session with a Polkit auth agent
+// (e.g. KDE Plasma Desktop Mode) rather than SteamOS Gaming Mode (Gamescope).
+func IsDesktopMode() bool {
+	if runtime.GOOS != "linux" {
+		return true
+	}
+	// Check if KDE polkit auth agent is running (reliable signal for SteamOS Desktop Mode)
+	if err := exec.Command("pgrep", "-f", "polkit-kde-authentication-agent").Run(); err == nil {
+		return true
+	}
+	desktop := strings.ToUpper(os.Getenv("XDG_CURRENT_DESKTOP"))
+	if strings.Contains(desktop, "KDE") || strings.Contains(desktop, "GNOME") || strings.Contains(desktop, "XFCE") {
+		return true
+	}
+	return false
+}
+
+// HasUserPassword checks whether the current Linux user has a password set (not NP/empty).
+func HasUserPassword() bool {
+	if runtime.GOOS != "linux" {
+		return true
+	}
+	u, err := user.Current()
 	if err != nil {
+		return true
+	}
+	out, err := exec.Command("passwd", "-S", u.Username).Output()
+	if err != nil {
+		return true // fail-open if passwd -S is unavailable
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) >= 2 && (fields[1] == "NP" || fields[1] == "L") {
 		return false
 	}
-	return strings.Contains(string(out), "cap_net_admin")
+	return true
 }
 
-// EnsureOneTimePrivileges grants TUN capability and installs the polkit rule in a single pkexec prompt.
-// Once applied, DeckHero never needs root authorization again.
-func EnsureOneTimePrivileges() error {
-	if runtime.GOOS != "linux" || HasOneTimePrivileges() {
+// SetupSystemService performs the one-time privileged installation via a single pkexec prompt.
+// Strict write order: polkit rule -> atomic-update keep-list -> systemd unit -> daemon-reload.
+func SetupSystemService() error {
+	if runtime.GOOS != "linux" {
 		return nil
 	}
-	binPath := GetMihomoBinPath()
-	script := fmt.Sprintf(
-		"setcap cap_net_admin,cap_net_bind_service=+ep %q && cat << 'EOF' > %s\n%sEOF\nchmod 644 %s",
-		binPath, PolkitRulePath, GeneratePolkitRule(), PolkitRulePath,
+	if err := EnsureDirectories(); err != nil {
+		return err
+	}
+	if err := EnsureDefaultConfig(); err != nil {
+		return err
+	}
+	if err := ExtractAssets(); err != nil {
+		return err
+	}
+
+	if IsSystemServiceConfigured() {
+		return nil
+	}
+
+	if !IsDesktopMode() {
+		return fmt.Errorf("首次开启网络加速需先切换到桌面模式完成一次授权")
+	}
+	if !HasUserPassword() {
+		return fmt.Errorf("当前账户尚未设置密码，请先在桌面系统设置中设置密码后再授权")
+	}
+
+	script := fmt.Sprintf(`set -e
+mkdir -p /etc/polkit-1/rules.d /etc/atomic-update.conf.d /etc/systemd/system
+cat << 'EOF_POLKIT' > %s
+%sEOF_POLKIT
+chmod 644 %s
+
+cat << 'EOF_KEEP' > %s
+%sEOF_KEEP
+chmod 644 %s
+
+cat << 'EOF_UNIT' > %s
+%sEOF_UNIT
+chmod 644 %s
+
+systemctl daemon-reload
+`,
+		PolkitRulePath, GeneratePolkitRule(), PolkitRulePath,
+		AtomicUpdateKeepPath, GenerateAtomicUpdateKeep(), AtomicUpdateKeepPath,
+		SystemServicePath, GenerateServiceUnitContent(), SystemServicePath,
 	)
-	if _, err := exec.LookPath("pkexec"); err == nil {
-		if err := exec.Command("pkexec", "sh", "-c", script).Run(); err != nil {
-			return fmt.Errorf("one-time privilege setup cancelled or failed: %w", err)
-		}
-		return nil
+
+	if _, err := exec.LookPath("pkexec"); err != nil {
+		return fmt.Errorf("未找到 pkexec 图形授权工具，请在桌面模式终端中完成安装")
 	}
-	return fmt.Errorf("pkexec not found; please run setcap and install polkit rule manually once")
+	if out, err := exec.Command("pkexec", "sh", "-c", script).CombinedOutput(); err != nil {
+		return fmt.Errorf("授权已取消或失败: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
-// StartService starts the clash service.
+// StartService starts the system-level deckhero-clash.service (passwordless once configured).
 func StartService() error {
 	if runtime.GOOS != "linux" {
-		return fmt.Errorf("systemd is only supported on Linux/SteamOS")
+		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
-	_ = EnsureOneTimePrivileges()
-	return exec.Command("systemctl", "--user", "start", "clash.service").Run()
+	if !IsSystemServiceConfigured() {
+		return fmt.Errorf("网络加速服务尚未完成首次授权")
+	}
+	if out, err := exec.Command("systemctl", "start", ServiceName).CombinedOutput(); err != nil {
+		return fmt.Errorf("启动服务失败: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
-// StopService stops the clash service.
+// StopService stops the system-level deckhero-clash.service.
 func StopService() error {
 	if runtime.GOOS != "linux" {
-		return fmt.Errorf("systemd is only supported on Linux/SteamOS")
+		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
-	return exec.Command("systemctl", "--user", "stop", "clash.service").Run()
+	if out, err := exec.Command("systemctl", "stop", ServiceName).CombinedOutput(); err != nil {
+		return fmt.Errorf("停止服务失败: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
-// RestartService restarts the clash service.
+// RestartService restarts the system-level deckhero-clash.service.
 func RestartService() error {
 	if runtime.GOOS != "linux" {
-		return fmt.Errorf("systemd is only supported on Linux/SteamOS")
+		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
-	return exec.Command("systemctl", "--user", "restart", "clash.service").Run()
+	if out, err := exec.Command("systemctl", "restart", ServiceName).CombinedOutput(); err != nil {
+		return fmt.Errorf("重启服务失败: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
-// EnableService enables the clash service for auto-start.
+// EnableService enables deckhero-clash.service for auto-start.
 func EnableService() error {
 	if runtime.GOOS != "linux" {
-		return fmt.Errorf("systemd is only supported on Linux/SteamOS")
+		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
-	return exec.Command("systemctl", "--user", "enable", "clash.service").Run()
+	if out, err := exec.Command("systemctl", "enable", ServiceName).CombinedOutput(); err != nil {
+		return fmt.Errorf("开启自启失败: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
-// DisableService disables the clash service auto-start.
+// DisableService disables deckhero-clash.service auto-start.
 func DisableService() error {
 	if runtime.GOOS != "linux" {
-		return fmt.Errorf("systemd is only supported on Linux/SteamOS")
+		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
-	return exec.Command("systemctl", "--user", "disable", "clash.service").Run()
+	if out, err := exec.Command("systemctl", "disable", ServiceName).CombinedOutput(); err != nil {
+		return fmt.Errorf("取消自启失败: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
-// IsServiceActive checks if the clash service is currently active.
-// It checks user systemd, system systemd, or direct external controller API response.
+// IsServiceActive checks if deckhero-clash.service is currently active.
 func IsServiceActive() bool {
 	if runtime.GOOS != "linux" {
 		return false
 	}
-	// 1. Check user-level systemd
-	if out, err := exec.Command("systemctl", "--user", "is-active", "clash.service").Output(); err == nil {
+	if out, err := exec.Command("systemctl", "is-active", ServiceName).Output(); err == nil {
 		if strings.TrimSpace(string(out)) == "active" {
 			return true
 		}
 	}
-	// 2. Check system-level systemd
-	if out, err := exec.Command("systemctl", "is-active", "clash.service").Output(); err == nil {
-		if strings.TrimSpace(string(out)) == "active" {
-			return true
-		}
-	}
-	// 3. Fallback: check if external controller API is responding
+	// Fallback: check if external controller API is directly responding
 	if _, ok := CheckController("127.0.0.1", 9090, ""); ok {
 		return true
 	}
 	return false
 }
 
-// IsServiceEnabled checks if the clash service is enabled for auto-start.
+// IsServiceEnabled checks if deckhero-clash.service is enabled for auto-start.
 func IsServiceEnabled() bool {
 	if runtime.GOOS != "linux" {
 		return false
 	}
-	if out, err := exec.Command("systemctl", "--user", "is-enabled", "clash.service").Output(); err == nil {
-		if strings.TrimSpace(string(out)) == "enabled" {
-			return true
-		}
-	}
-	if out, err := exec.Command("systemctl", "is-enabled", "clash.service").Output(); err == nil {
-		if strings.TrimSpace(string(out)) == "enabled" {
-			return true
-		}
+	if out, err := exec.Command("systemctl", "is-enabled", ServiceName).Output(); err == nil {
+		return strings.TrimSpace(string(out)) == "enabled"
 	}
 	return false
 }

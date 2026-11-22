@@ -37,24 +37,34 @@ type AppState struct {
 	gamesCount  int
 
 	// Clash Module
-	clashActive   bool
-	clashEnabled  bool
-	clashVersion  string
-	clashMode     string
-	clashLastPing string
+	clashActive     bool
+	clashEnabled    bool
+	clashConfigured bool
+	clashBusy       bool
+	isDesktopMode   bool
+	clashVersion    string
+	clashMode       string
+	clashLastPing   string
 }
 
 func newAppState() *AppState {
 	app := &AppState{
-		currentTab: TabRoulette,
-		statusMsg:  "DeckHero 就绪",
-		clashMode:  "规则分流 (Rule)",
+		currentTab:      TabRoulette,
+		statusMsg:       "DeckHero 就绪",
+		clashMode:       "规则分流 (Rule)",
+		clashConfigured: clash.IsSystemServiceConfigured(),
+		isDesktopMode:   clash.IsDesktopMode(),
 	}
 
-	// 在 Linux/SteamOS 上，静默将内嵌的 mihomo 与 WebUI 解压至 ~/.local/share/deckhero
-	if clash.HasEmbeddedAssets {
-		if err := clash.ExtractAssets(); err != nil {
-			log.Printf("[clash] 资源提取警告: %v", err)
+	// 在 Linux/SteamOS 上，静默完成免密自举初始化：解压内核/WebUI + 写入桌面快捷方式
+	if runtime.GOOS == "linux" {
+		if clash.HasEmbeddedAssets {
+			if err := clash.ExtractAssets(); err != nil {
+				log.Printf("[clash] 资源提取警告: %v", err)
+			}
+		}
+		if exePath, err := os.Executable(); err == nil {
+			_ = steam.EnsureDesktopEntry(exePath)
 		}
 	}
 
@@ -153,7 +163,8 @@ func (app *AppState) launch() {
 
 func (app *AppState) refreshClashStatus() {
 	go func() {
-		// Check systemd service status
+		configured := clash.IsSystemServiceConfigured()
+		desktop := clash.IsDesktopMode()
 		active := clash.IsServiceActive()
 		enabled := clash.IsServiceEnabled()
 
@@ -171,6 +182,8 @@ func (app *AppState) refreshClashStatus() {
 
 		if app.win != nil {
 			app.win.Update(func() {
+				app.clashConfigured = configured
+				app.isDesktopMode = desktop
 				app.clashActive = active
 				app.clashEnabled = enabled
 				app.clashVersion = versionStr
@@ -181,6 +194,31 @@ func (app *AppState) refreshClashStatus() {
 				}
 			})
 		}
+	}()
+}
+
+// runClashAction executes a potentially blocking systemd/pkexec action in the background
+// without freezing the GUI thread.
+func (app *AppState) runClashAction(pendingMsg, successMsg string, fn func() error) {
+	if app.clashBusy {
+		return
+	}
+	app.clashBusy = true
+	app.statusMsg = pendingMsg
+
+	go func() {
+		err := fn()
+		if app.win != nil {
+			app.win.Update(func() {
+				app.clashBusy = false
+				if err != nil {
+					app.statusMsg = fmt.Sprintf("操作失败: %v", err)
+				} else {
+					app.statusMsg = successMsg
+				}
+			})
+		}
+		app.refreshClashStatus()
 	}()
 }
 
@@ -460,7 +498,7 @@ func (app *AppState) viewRoulette(c *ui.Context) {
 func (app *AppState) viewClash(c *ui.Context) {
 	ui.Column(c).Fill().Gap(16).Children(func() {
 		ui.Text(c, "🌐 Clash / Mihomo 游戏网络加速管理").FontSize(20).Bold()
-		ui.Text(c, "基于 systemd 用户级守护进程托管，退出 DeckHero 后代理依旧稳定长效运行。").
+		ui.Text(c, "基于 systemd 守护进程托管，退出 DeckHero 后代理依旧稳定长效运行。").
 			FontSize(13).
 			TextColor(ui.Hex("#8E9297"))
 
@@ -470,6 +508,21 @@ func (app *AppState) viewClash(c *ui.Context) {
 				ui.Text(c, "💡 本地 macOS 测试模式: 已自动排除 Linux 内核与前端二进制文件（0 冗余），界面可测试全部排版与手柄按键，systemd 守护进程在 Steam Deck (SteamOS) 上激活。").
 					FontSize(12).TextColor(ui.Hex("#60A5FA"))
 			})
+		}
+
+		// SteamOS 首次授权引导栏（仅当尚未配置 Polkit + 系统服务时显示）
+		if runtime.GOOS == "linux" && !app.clashConfigured {
+			if !app.isDesktopMode {
+				ui.Row(c).Padding(10, 14).Radius(8).Background(ui.Hex("#2A2212")).Border(1, ui.Hex("#6B4E16")).Children(func() {
+					ui.Text(c, "💡 首次开启网络加速：请先切换到「桌面模式」打开 DeckHero 完成一次授权，之后在游戏模式即可永久免密一键启停。").
+						FontSize(12).TextColor(ui.Hex("#FBBF24"))
+				})
+			} else {
+				ui.Row(c).Padding(10, 14).Radius(8).Background(ui.Hex("#1A2433")).Border(1, ui.Hex("#2E4A6F")).Children(func() {
+					ui.Text(c, "🔐 首次使用需授权一次：点击下方「首次授权并启动」输入一次密码，即可完成系统服务与持久化配置，此后终身免密。").
+						FontSize(12).TextColor(ui.Hex("#60A5FA"))
+				})
+			}
 		}
 
 		// 状态总览卡片
@@ -526,55 +579,58 @@ func (app *AppState) viewClash(c *ui.Context) {
 
 			// 启动/停止服务
 			if !app.clashActive {
-				if ui.Button(c, "⚡ 启动服务 (systemd)").Padding(11, 16).Radius(8).Clicked() {
+				startLabel := "⚡ 启动服务"
+				if app.clashBusy {
+					startLabel = "⏳ 正在处理..."
+				} else if runtime.GOOS == "linux" && !app.clashConfigured {
+					startLabel = "🔐 首次授权并启动"
+				}
+				if ui.Button(c, startLabel).Padding(11, 16).Radius(8).Clicked() {
 					if runtime.GOOS != "linux" {
 						c.Toast("macOS 仅作界面预览，systemd 守护进程仅在 Steam Deck (SteamOS) 上启动")
 						app.statusMsg = "macOS 预览模式: systemd 仅在 Linux 上可用"
 						return
 					}
-					_ = clash.ExtractAssets()
-					_ = clash.InstallService()
-					if err := clash.StartService(); err != nil {
-						app.statusMsg = fmt.Sprintf("启动失败: %v", err)
-						c.Toast(fmt.Sprintf("启动服务失败: %v", err))
-					} else {
-						app.statusMsg = "已发送 systemd 服务启动指令"
-						c.Toast("已启动 Clash 守护进程！")
-						app.refreshClashStatus()
+					if !app.clashConfigured && !app.isDesktopMode {
+						c.Toast("请先切换到桌面模式打开 DeckHero 完成首次授权")
+						app.statusMsg = "首次开启网络加速需在桌面模式完成授权"
+						return
 					}
+					app.runClashAction("正在启动网络加速服务...", "已启动网络加速守护进程", func() error {
+						if !clash.IsSystemServiceConfigured() {
+							if err := clash.SetupSystemService(); err != nil {
+								return err
+							}
+						}
+						return clash.StartService()
+					})
 				}
 			} else {
-				if ui.Button(c, "🛑 停止服务 (systemd)").Padding(11, 16).Radius(8).Clicked() {
+				stopLabel := "🛑 停止服务"
+				if app.clashBusy {
+					stopLabel = "⏳ 正在处理..."
+				}
+				if ui.Button(c, stopLabel).Padding(11, 16).Radius(8).Clicked() {
 					if runtime.GOOS != "linux" {
 						c.Toast("macOS 仅作界面预览")
 						return
 					}
-					if err := clash.StopService(); err != nil {
-						app.statusMsg = fmt.Sprintf("停止失败: %v", err)
-					} else {
-						app.statusMsg = "已发送 systemd 服务停止指令"
-						c.Toast("已停止 Clash 守护进程")
-						app.refreshClashStatus()
-					}
+					app.runClashAction("正在停止网络加速服务...", "已停止网络加速守护进程", clash.StopService)
 				}
 			}
 
-			// 开机自启切换
+			// 开机自启切换（仅在已配置系统服务或非 Linux 预览时可操作）
 			if !app.clashEnabled {
 				if ui.Button(c, "📌 设为开机自启").Padding(11, 14).Radius(8).Clicked() {
 					if runtime.GOOS != "linux" {
 						c.Toast("macOS 仅作界面预览，开机自启需在 Steam Deck 上配置")
 						return
 					}
-					_ = clash.ExtractAssets()
-					_ = clash.InstallService()
-					if err := clash.EnableService(); err != nil {
-						app.statusMsg = fmt.Sprintf("设置失败: %v", err)
-					} else {
-						app.statusMsg = "已启用开机自启动"
-						c.Toast("已开启开机自启 (clash.service)")
-						app.refreshClashStatus()
+					if !app.clashConfigured {
+						c.Toast("请先点击「首次授权并启动」完成初始化")
+						return
 					}
+					app.runClashAction("正在开启开机自启...", "已开启开机自启", clash.EnableService)
 				}
 			} else {
 				if ui.Button(c, "❌ 取消自启").Padding(11, 14).Radius(8).Clicked() {
@@ -582,13 +638,7 @@ func (app *AppState) viewClash(c *ui.Context) {
 						c.Toast("macOS 仅作界面预览")
 						return
 					}
-					if err := clash.DisableService(); err != nil {
-						app.statusMsg = fmt.Sprintf("取消失败: %v", err)
-					} else {
-						app.statusMsg = "已取消开机自启动"
-						c.Toast("已关闭开机自启")
-						app.refreshClashStatus()
-					}
+					app.runClashAction("正在关闭开机自启...", "已关闭开机自启", clash.DisableService)
 				}
 			}
 		})
@@ -607,22 +657,32 @@ func main() {
 			}
 			log.Println("[DeckHero] Assets extracted successfully!")
 			return
-		case "--install":
-			log.Println("[DeckHero] Extracting assets and installing clash service...")
-			if err := clash.ExtractAssets(); err != nil {
-				log.Fatalf("[DeckHero] Extract failed: %v", err)
+		case "--setup-service":
+			log.Println("[DeckHero] Setting up system clash service & polkit rule...")
+			if err := clash.SetupSystemService(); err != nil {
+				log.Fatalf("[DeckHero] Setup failed: %v", err)
 			}
-			if err := clash.InstallService(); err != nil {
-				log.Fatalf("[DeckHero] Install service failed: %v", err)
+			log.Println("[DeckHero] System clash service configured successfully!")
+			return
+		case "--add-to-steam":
+			exePath, err := os.Executable()
+			if err != nil {
+				log.Fatalf("[DeckHero] Failed to locate executable: %v", err)
 			}
-			log.Println("[DeckHero] Clash service and default config installed successfully!")
+			_ = steam.EnsureDesktopEntry(exePath)
+			count, err := steam.RegisterDeckHeroInSteam("", exePath)
+			if err != nil {
+				log.Fatalf("[DeckHero] Failed to register in Steam: %v", err)
+			}
+			log.Printf("[DeckHero] Steam shortcuts updated for %d account(s)!\n", count)
 			return
 		case "-h", "--help":
 			fmt.Println("DeckHero - Steam Deck Native Toolbox")
 			fmt.Println("Usage:")
-			fmt.Println("  deckhero            Launch native GUI")
-			fmt.Println("  deckhero --extract  Extract embedded mihomo & webui assets")
-			fmt.Println("  deckhero --install  Install and enable clash.service systemd unit")
+			fmt.Println("  deckhero                 Launch native GUI")
+			fmt.Println("  deckhero --extract       Extract embedded mihomo & webui assets")
+			fmt.Println("  deckhero --setup-service One-time setup of deckhero-clash.service & polkit rule")
+			fmt.Println("  deckhero --add-to-steam  Add DeckHero as a Non-Steam Game in shortcuts.vdf")
 			return
 		}
 	}
