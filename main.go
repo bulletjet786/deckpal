@@ -347,15 +347,6 @@ func (app *AppState) view(c *ui.Context) {
 						mygo.Haptics.Selection()
 					}
 				}
-
-				ui.Spacer(c)
-
-				// 侧边栏底部刷新按钮
-				if ui.Button(c, "🔄 刷新状态 (X)").FontSize(12).Padding(8, 12).Radius(6).Clicked() {
-					app.loadGames()
-					app.refreshClashStatus()
-					c.Toast("已刷新游戏库与网络状态")
-				}
 			})
 
 			// 分割竖线
