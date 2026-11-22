@@ -48,6 +48,7 @@ type AppState struct {
 	clashMode       string
 	clashLastPing   string
 	subURL          string
+	clashFocus      int // 0=打开控制面板, 1=启停加速, 2=开机自启, 3=导入订阅
 }
 
 func newAppState() *AppState {
@@ -228,21 +229,114 @@ func (app *AppState) runClashAction(pendingMsg, successMsg string, fn func() err
 	}()
 }
 
+func (app *AppState) triggerClashOpenWebUI() {
+	if err := clash.OpenWebUI(); err != nil {
+		app.statusMsg = fmt.Sprintf("打开失败: %v", err)
+	} else {
+		app.statusMsg = "已打开本地 Clash 控制面板"
+	}
+}
+
+func (app *AppState) triggerClashToggleService() {
+	if runtime.GOOS != "linux" {
+		app.statusMsg = "macOS 预览模式：加速守护进程仅在 SteamOS 上运行"
+		return
+	}
+	if !app.clashActive {
+		if !app.clashConfigured && !app.isDesktopMode {
+			app.statusMsg = "首次开启网络加速需先切换到桌面模式完成授权"
+			return
+		}
+		app.runClashAction("正在启动网络加速服务...", "已启动网络加速守护进程", func() error {
+			if !clash.IsSystemServiceConfigured() {
+				if err := clash.SetupSystemService(); err != nil {
+					return err
+				}
+			}
+			return clash.StartService()
+		})
+	} else {
+		app.runClashAction("正在停止网络加速服务...", "已停止网络加速守护进程", clash.StopService)
+	}
+}
+
+func (app *AppState) triggerClashToggleAutoStart() {
+	if runtime.GOOS != "linux" {
+		app.statusMsg = "macOS 预览模式：开机自启仅在 SteamOS 上可用"
+		return
+	}
+	if !app.clashEnabled {
+		if !app.clashConfigured {
+			app.statusMsg = "请先点击「首次授权并启动」完成初始化"
+			return
+		}
+		app.runClashAction("正在开启开机自启...", "已开启开机自启", clash.EnableService)
+	} else {
+		app.runClashAction("正在关闭开机自启...", "已关闭开机自启", clash.DisableService)
+	}
+}
+
+func (app *AppState) triggerClashImportSub() {
+	urlStr := app.subURL
+	app.runClashAction("正在拉取并合并订阅配置...", "订阅导入成功并已应用", func() error {
+		return clash.ImportSubscription(urlStr)
+	})
+}
+
+func (app *AppState) triggerSettingsAddToSteam() {
+	if runtime.GOOS != "linux" {
+		app.statusMsg = "macOS 预览模式：此操作仅在 SteamOS 上可用"
+		return
+	}
+	exePath, err := os.Executable()
+	if err != nil {
+		app.statusMsg = fmt.Sprintf("定位程序路径失败: %v", err)
+		return
+	}
+	if err := steam.AddToSteam(exePath); err != nil {
+		app.statusMsg = fmt.Sprintf("添加失败: %v", err)
+	} else {
+		app.statusMsg = "已添加到 Steam「非 Steam 游戏」库"
+	}
+}
+
 func (app *AppState) startGamepadPoller() {
 	go func() {
 		ticker := time.NewTicker(16 * time.Millisecond) // 60Hz 采样
 		defer ticker.Stop()
 
 		var lastState gamepad.State
+		var lastStickDir int // 0=center, 1=left, 2=right, 3=up, 4=down
 
 		for range ticker.C {
 			pads := gamepad.Pads()
 			if len(pads) == 0 {
 				lastState = gamepad.State{}
+				lastStickDir = 0
 				continue
 			}
 
 			s := pads[0].State()
+
+			// 解析左摇杆方向（带死区与边沿触发）
+			lx, ly := s.LeftStick()
+			stickDir := 0
+			const stickThresh = 0.55
+			if lx < -stickThresh {
+				stickDir = 1
+			} else if lx > stickThresh {
+				stickDir = 2
+			} else if ly < -stickThresh {
+				stickDir = 3
+			} else if ly > stickThresh {
+				stickDir = 4
+			}
+
+			goLeft := s.JustPressed(lastState, gamepad.Left) || (stickDir == 1 && lastStickDir != 1)
+			goRight := s.JustPressed(lastState, gamepad.Right) || (stickDir == 2 && lastStickDir != 2)
+			goUp := s.JustPressed(lastState, gamepad.Up) || (stickDir == 3 && lastStickDir != 3)
+			goDown := s.JustPressed(lastState, gamepad.Down) || (stickDir == 4 && lastStickDir != 4)
+			lastStickDir = stickDir
 
 			// L1 / LB: 上一个 Tab
 			if s.JustPressed(lastState, gamepad.LeftShoulder) {
@@ -264,16 +358,37 @@ func (app *AppState) startGamepadPoller() {
 				}
 			}
 
-			// A 键 (South): 抽选页面触发抽奖
+			// A 键 (South): 根据当前页面触发主操作或确认焦点按钮
 			if s.JustPressed(lastState, gamepad.South) {
-				if app.currentTab == TabRoulette {
-					app.roll()
+				if app.win != nil {
+					app.win.Update(func() {
+						mygo.Haptics.Selection()
+						switch app.currentTab {
+						case TabRoulette:
+							app.roll()
+						case TabClash:
+							switch app.clashFocus {
+							case 0:
+								app.triggerClashOpenWebUI()
+							case 1:
+								app.triggerClashToggleService()
+							case 2:
+								app.triggerClashToggleAutoStart()
+							case 3:
+								app.triggerClashImportSub()
+							}
+						case TabSettings:
+							app.triggerSettingsAddToSteam()
+						}
+					})
 				}
 			}
 
-			// Y 键 (North): 启动当前游戏
+			// Y 键 (North): 仅在游戏抽选页启动当前游戏
 			if s.JustPressed(lastState, gamepad.North) {
-				app.launch()
+				if app.currentTab == TabRoulette {
+					app.launch()
+				}
 			}
 
 			// X 键 (West): 刷新游戏库与网络状态
@@ -287,20 +402,45 @@ func (app *AppState) startGamepadPoller() {
 				}
 			}
 
-			// 十字键左 / 右：在游戏抽选中手动切换游戏
-			if app.currentTab == TabRoulette {
-				if s.JustPressed(lastState, gamepad.Left) {
-					if app.win != nil && len(app.games) > 1 {
-						app.win.Update(func() {
-							app.navigateGame(-1)
-						})
-					}
-				} else if s.JustPressed(lastState, gamepad.Right) {
-					if app.win != nil && len(app.games) > 1 {
-						app.win.Update(func() {
-							app.navigateGame(1)
-						})
-					}
+			// 方向键 / 左摇杆导航
+			if goLeft || goRight || goUp || goDown {
+				if app.win != nil {
+					app.win.Update(func() {
+						switch app.currentTab {
+						case TabRoulette:
+							if len(app.games) > 1 {
+								if goLeft {
+									app.navigateGame(-1)
+								} else if goRight {
+									app.navigateGame(1)
+								}
+							}
+						case TabClash:
+							// 按钮排布：第 1 行 [0, 1, 2]，第 2 行 [3]
+							switch {
+							case goLeft:
+								if app.clashFocus > 0 && app.clashFocus <= 2 {
+									app.clashFocus--
+									mygo.Haptics.Selection()
+								}
+							case goRight:
+								if app.clashFocus >= 0 && app.clashFocus < 2 {
+									app.clashFocus++
+									mygo.Haptics.Selection()
+								}
+							case goDown:
+								if app.clashFocus <= 2 {
+									app.clashFocus = 3
+									mygo.Haptics.Selection()
+								}
+							case goUp:
+								if app.clashFocus == 3 {
+									app.clashFocus = 0
+									mygo.Haptics.Selection()
+								}
+							}
+						}
+					})
 				}
 			}
 
@@ -503,10 +643,16 @@ func (app *AppState) view(c *ui.Context) {
 				Border(1, ui.RGBA(255, 255, 255, 0.05)).
 				Children(func() {
 					renderKeyHint(c, "L1 / R1", "切换页面")
-					if app.currentTab == TabRoulette {
+					switch app.currentTab {
+					case TabRoulette:
 						renderKeyHint(c, "A", "随机抽选")
 						renderKeyHint(c, "Y", "启动游戏")
 						renderKeyHint(c, "◀ ▶", "切换游戏")
+					case TabClash:
+						renderKeyHint(c, "◀ ▶ ▲ ▼", "选择操作")
+						renderKeyHint(c, "A", "确认执行")
+					case TabSettings:
+						renderKeyHint(c, "A", "添加到 Steam")
 					}
 					renderKeyHint(c, "X", "刷新")
 
@@ -811,9 +957,9 @@ func (app *AppState) viewClash(c *ui.Context) {
 						renderMetric("控制面板地址", "127.0.0.1:9090")
 					})
 
-					// 主操作按钮行
+					// 主操作按钮行（带手柄焦点高亮环）
 					ui.Row(c).Gap(12).Children(func() {
-						if ui.Button(c, "打开控制面板").
+						webBtn := ui.Button(c, "打开控制面板").
 							FontSize(15).
 							Bold().
 							Padding(12, 24).
@@ -823,15 +969,17 @@ func (app *AppState) viewClash(c *ui.Context) {
 								To:    ui.Hex("#0068E8"),
 								Angle: 135,
 							}).
-							TextColor(ui.Hex("#FFFFFF")).
-							Shadow(0, 6, 18, 0, ui.RGBA(26, 159, 255, 0.32)).
-							Clicked() {
-							if err := clash.OpenWebUI(); err != nil {
-								app.statusMsg = fmt.Sprintf("打开失败: %v", err)
-							} else {
-								c.Toast("正在打开 MetaCubeXD 控制面板")
-								app.statusMsg = "已打开本地 Clash 控制面板"
-							}
+							TextColor(ui.Hex("#FFFFFF"))
+						if app.clashFocus == 0 {
+							webBtn.Border(2.5, ui.Hex("#E0F2FE")).
+								Shadow(0, 0, 20, 0, ui.RGBA(56, 189, 248, 0.65))
+						} else {
+							webBtn.Shadow(0, 6, 18, 0, ui.RGBA(26, 159, 255, 0.25))
+						}
+						if webBtn.Clicked() {
+							app.clashFocus = 0
+							app.triggerClashOpenWebUI()
+							c.Toast("正在打开 MetaCubeXD 控制面板")
 						}
 
 						if !app.clashActive {
@@ -841,90 +989,68 @@ func (app *AppState) viewClash(c *ui.Context) {
 							} else if runtime.GOOS == "linux" && !app.clashConfigured {
 								startLabel = "首次授权并启动"
 							}
-							if ui.Button(c, startLabel).
+							startBtn := ui.Button(c, startLabel).
 								FontSize(15).
 								Padding(12, 22).
 								Radius(10).
 								Background(ui.RGBA(16, 185, 129, 0.16)).
-								Border(1, ui.RGBA(16, 185, 129, 0.35)).
 								TextColor(ui.Hex("#34D399")).
-								Bold().
-								Clicked() {
-								if runtime.GOOS != "linux" {
-									c.Toast("macOS 仅作界面预览，加速守护进程在 SteamOS 上运行")
-									app.statusMsg = "macOS 预览模式"
-									return
-								}
-								if !app.clashConfigured && !app.isDesktopMode {
-									c.Toast("请先切换到桌面模式打开 DeckHero 完成首次授权")
-									app.statusMsg = "首次开启网络加速需在桌面模式完成授权"
-									return
-								}
-								app.runClashAction("正在启动网络加速服务...", "已启动网络加速守护进程", func() error {
-									if !clash.IsSystemServiceConfigured() {
-										if err := clash.SetupSystemService(); err != nil {
-											return err
-										}
-									}
-									return clash.StartService()
-								})
+								Bold()
+							if app.clashFocus == 1 {
+								startBtn.Border(2.5, ui.Hex("#38BDF8")).
+									Shadow(0, 0, 18, 0, ui.RGBA(56, 189, 248, 0.55))
+							} else {
+								startBtn.Border(1, ui.RGBA(16, 185, 129, 0.35))
+							}
+							if startBtn.Clicked() {
+								app.clashFocus = 1
+								app.triggerClashToggleService()
 							}
 						} else {
 							stopLabel := "停止加速"
 							if app.clashBusy {
 								stopLabel = "正在处理..."
 							}
-							if ui.Button(c, stopLabel).
+							stopBtn := ui.Button(c, stopLabel).
 								FontSize(15).
 								Padding(12, 22).
 								Radius(10).
 								Background(ui.RGBA(239, 68, 68, 0.14)).
-								Border(1, ui.RGBA(239, 68, 68, 0.35)).
 								TextColor(ui.Hex("#FCA5A5")).
-								Bold().
-								Clicked() {
-								if runtime.GOOS != "linux" {
-									c.Toast("macOS 仅作界面预览")
-									return
-								}
-								app.runClashAction("正在停止网络加速服务...", "已停止网络加速守护进程", clash.StopService)
+								Bold()
+							if app.clashFocus == 1 {
+								stopBtn.Border(2.5, ui.Hex("#38BDF8")).
+									Shadow(0, 0, 18, 0, ui.RGBA(56, 189, 248, 0.55))
+							} else {
+								stopBtn.Border(1, ui.RGBA(239, 68, 68, 0.35))
+							}
+							if stopBtn.Clicked() {
+								app.clashFocus = 1
+								app.triggerClashToggleService()
 							}
 						}
 
-						if !app.clashEnabled {
-							if ui.Button(c, "开启自启").
-								FontSize(15).
-								Padding(12, 20).
-								Radius(10).
-								Background(ui.RGBA(255, 255, 255, 0.06)).
-								Border(1, ui.RGBA(255, 255, 255, 0.12)).
-								TextColor(ui.Hex("#E2E8F0")).
-								Clicked() {
-								if runtime.GOOS != "linux" {
-									c.Toast("macOS 仅作界面预览")
-									return
-								}
-								if !app.clashConfigured {
-									c.Toast("请先点击「首次授权并启动」完成初始化")
-									return
-								}
-								app.runClashAction("正在开启开机自启...", "已开启开机自启", clash.EnableService)
-							}
+						autoBtnLabel := "开启自启"
+						autoTextColor := ui.Hex("#E2E8F0")
+						if app.clashEnabled {
+							autoBtnLabel = "关闭自启"
+							autoTextColor = ui.Hex("#94A3B8")
+						}
+						autoBtn := ui.Button(c, autoBtnLabel).
+							FontSize(15).
+							Padding(12, 20).
+							Radius(10).
+							Background(ui.RGBA(255, 255, 255, 0.06)).
+							TextColor(autoTextColor)
+						if app.clashFocus == 2 {
+							autoBtn.Border(2.5, ui.Hex("#38BDF8")).
+								Shadow(0, 0, 18, 0, ui.RGBA(56, 189, 248, 0.55))
 						} else {
-							if ui.Button(c, "关闭自启").
-								FontSize(15).
-								Padding(12, 20).
-								Radius(10).
-								Background(ui.RGBA(255, 255, 255, 0.06)).
-								Border(1, ui.RGBA(255, 255, 255, 0.12)).
-								TextColor(ui.Hex("#94A3B8")).
-								Clicked() {
-								if runtime.GOOS != "linux" {
-									c.Toast("macOS 仅作界面预览")
-									return
-								}
-								app.runClashAction("正在关闭开机自启...", "已关闭开机自启", clash.DisableService)
-							}
+							autoBtn.Border(1, ui.RGBA(255, 255, 255, 0.12))
+						}
+						if autoBtn.Clicked() {
+							app.clashFocus = 2
+							app.triggerClashToggleAutoStart()
 						}
 					})
 				})
@@ -952,19 +1078,22 @@ func (app *AppState) viewClash(c *ui.Context) {
 						if app.clashBusy {
 							importLabel = "导入中..."
 						}
-						if ui.Button(c, importLabel).
+						importBtn := ui.Button(c, importLabel).
 							FontSize(14).
 							Bold().
 							Padding(10, 22).
 							Radius(10).
 							Background(ui.RGBA(255, 255, 255, 0.10)).
-							Border(1, ui.RGBA(255, 255, 255, 0.16)).
-							TextColor(ui.Hex("#F8FAFC")).
-							Clicked() {
-							urlStr := app.subURL
-							app.runClashAction("正在拉取并合并订阅配置...", "订阅导入成功并已应用", func() error {
-								return clash.ImportSubscription(urlStr)
-							})
+							TextColor(ui.Hex("#F8FAFC"))
+						if app.clashFocus == 3 {
+							importBtn.Border(2.5, ui.Hex("#38BDF8")).
+								Shadow(0, 0, 18, 0, ui.RGBA(56, 189, 248, 0.55))
+						} else {
+							importBtn.Border(1, ui.RGBA(255, 255, 255, 0.16))
+						}
+						if importBtn.Clicked() {
+							app.clashFocus = 3
+							app.triggerClashImportSub()
 						}
 					})
 				})
@@ -972,7 +1101,7 @@ func (app *AppState) viewClash(c *ui.Context) {
 	})
 }
 
-// 设置页面主舞台：居中极简卡片
+// 设置页面主舞台：居中极简卡片（支持手柄 A 键直接触发）
 func (app *AppState) viewSettings(c *ui.Context) {
 	ui.Column(c).Fill().AlignItems(ui.Center).Padding(12, 0).Children(func() {
 		ui.Column(c).Width(780).Gap(18).Children(func() {
@@ -1001,25 +1130,11 @@ func (app *AppState) viewSettings(c *ui.Context) {
 								Angle: 135,
 							}).
 							TextColor(ui.Hex("#FFFFFF")).
-							Shadow(0, 6, 18, 0, ui.RGBA(26, 159, 255, 0.32)).
+							Border(2.5, ui.Hex("#E0F2FE")).
+							Shadow(0, 0, 20, 0, ui.RGBA(56, 189, 248, 0.60)).
 							Clicked() {
-							if runtime.GOOS != "linux" {
-								c.Toast("macOS 预览模式：此操作仅在 SteamOS 上可用")
-								return
-							}
-							exePath, err := os.Executable()
-							if err != nil {
-								app.statusMsg = fmt.Sprintf("定位程序路径失败: %v", err)
-								c.Toast("定位程序路径失败")
-								return
-							}
-							if err := steam.AddToSteam(exePath); err != nil {
-								app.statusMsg = fmt.Sprintf("添加失败: %v", err)
-								c.Toast(fmt.Sprintf("添加失败: %v", err))
-							} else {
-								app.statusMsg = "已向 Steam 发送添加 DeckHero 请求"
-								c.Toast("已添加到 Steam「非 Steam 游戏」库")
-							}
+							app.triggerSettingsAddToSteam()
+							c.Toast(app.statusMsg)
 						}
 					})
 
