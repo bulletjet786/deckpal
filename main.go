@@ -30,11 +30,14 @@ type AppState struct {
 	statusMsg  string
 
 	// Roulette Module
-	games       []steam.Game
-	selected    *steam.Game
-	coverBitmap *ui.Bitmap
-	isRolling   bool
-	gamesCount  int
+	games           []steam.Game
+	selected        *steam.Game
+	coverBitmap     *ui.Bitmap
+	prevCoverBitmap *ui.Bitmap
+	nextCoverBitmap *ui.Bitmap
+	coverCache      map[string]*ui.Bitmap
+	isRolling       bool
+	gamesCount      int
 
 	// Clash Module
 	clashActive      bool
@@ -45,7 +48,7 @@ type AppState struct {
 	hasUserPassword  bool
 	clashVersion     string
 	subURL           string
-	clashFocus       int // 0=打开控制面板, 1=启停加速, 2=开机自启, 3=手机扫码导入, 4=导入并应用
+	clashFocus       int // 0=打开控制面板, 1=启停加速, 2=开机自启, 3=手机扫码导入
 	settingsFocus    int // 0=添加到 Steam, 1=卸载 DeckHero
 	confirmUninstall bool
 	pushServer       *clash.PushServer
@@ -57,7 +60,8 @@ type AppState struct {
 func newAppState() *AppState {
 	app := &AppState{
 		currentTab:      TabRoulette,
-		statusMsg:       "DeckHero 就绪",
+		statusMsg:       "",
+		coverCache:      make(map[string]*ui.Bitmap),
 		clashConfigured: clash.IsSystemServiceConfigured(),
 		isDesktopMode:   clash.IsDesktopMode(),
 		hasUserPassword: clash.HasUserPassword(),
@@ -107,19 +111,45 @@ func (app *AppState) pickInitial() {
 	}
 }
 
-func (app *AppState) loadCover(g *steam.Game) {
-	app.coverBitmap = nil
+func (app *AppState) decodeGameCover(g *steam.Game) *ui.Bitmap {
 	if g == nil || !g.HasCover || g.CoverPath == "" {
-		return
+		return nil
+	}
+	if app.coverCache != nil {
+		if bm, ok := app.coverCache[g.AppID]; ok {
+			return bm
+		}
 	}
 	data, err := os.ReadFile(g.CoverPath)
 	if err != nil {
-		return
+		return nil
 	}
 	bm, err := ui.DecodeBitmap(data)
-	if err == nil {
-		app.coverBitmap = bm
+	if err != nil {
+		return nil
 	}
+	if app.coverCache != nil {
+		app.coverCache[g.AppID] = bm
+	}
+	return bm
+}
+
+func (app *AppState) neighborGame(offset int) *steam.Game {
+	if len(app.games) <= 1 || app.selected == nil {
+		return nil
+	}
+	idx := app.selectedGameIndex() - 1
+	if idx < 0 {
+		idx = 0
+	}
+	nextIdx := (idx + offset + len(app.games)) % len(app.games)
+	return &app.games[nextIdx]
+}
+
+func (app *AppState) loadCover(g *steam.Game) {
+	app.coverBitmap = app.decodeGameCover(g)
+	app.prevCoverBitmap = app.decodeGameCover(app.neighborGame(-1))
+	app.nextCoverBitmap = app.decodeGameCover(app.neighborGame(1))
 }
 
 func (app *AppState) roll() {
@@ -474,8 +504,6 @@ func (app *AppState) startGamepadPoller() {
 								app.triggerClashToggleAutoStart()
 							case 3:
 								app.openQRPush()
-							case 4:
-								app.triggerClashImportSub()
 							}
 						case TabSettings:
 							if app.settingsFocus == 0 {
@@ -509,34 +537,13 @@ func (app *AppState) startGamepadPoller() {
 								}
 							}
 						case TabClash:
-							// 按钮排布：第 1 行 [0, 1, 2]，第 2 行 [3, 4]
-							switch {
-							case goLeft:
-								if app.clashFocus > 0 && app.clashFocus <= 2 {
-									app.clashFocus--
-									mygo.Haptics.Selection()
-								} else if app.clashFocus == 4 {
-									app.clashFocus = 3
-									mygo.Haptics.Selection()
-								}
-							case goRight:
-								if app.clashFocus >= 0 && app.clashFocus < 2 {
-									app.clashFocus++
-									mygo.Haptics.Selection()
-								} else if app.clashFocus == 3 {
-									app.clashFocus = 4
-									mygo.Haptics.Selection()
-								}
-							case goDown:
-								if app.clashFocus <= 2 {
-									app.clashFocus = 3
-									mygo.Haptics.Selection()
-								}
-							case goUp:
-								if app.clashFocus >= 3 {
-									app.clashFocus = 0
-									mygo.Haptics.Selection()
-								}
+							// 整行列表：纯 ▲ / ▼ 上下顺滑移动焦点 (0..3)
+							if goUp && app.clashFocus > 0 {
+								app.clashFocus--
+								mygo.Haptics.Selection()
+							} else if goDown && app.clashFocus < 3 {
+								app.clashFocus++
+								mygo.Haptics.Selection()
 							}
 						case TabSettings:
 							if goUp && app.settingsFocus > 0 {
@@ -572,815 +579,6 @@ func (app *AppState) navigateGame(offset int) {
 	app.selected = &app.games[newIdx]
 	app.loadCover(app.selected)
 	mygo.Haptics.Selection()
-}
-
-// ----------------- UI 渲染部分 (SteamOS Console Style) -----------------
-
-func (app *AppState) selectedGameIndex() int {
-	if app.selected == nil {
-		return 0
-	}
-	for i, g := range app.games {
-		if g.AppID == app.selected.AppID {
-			return i + 1
-		}
-	}
-	return 0
-}
-
-func renderKeyCap(c *ui.Context, key string) {
-	ui.Box(c).
-		Background(ui.RGBA(255, 255, 255, 0.12)).
-		Border(1, ui.RGBA(255, 255, 255, 0.22)).
-		Radius(6).
-		Padding(2, 7).
-		Children(func() {
-			ui.Text(c, key).FontSize(11).Bold().TextColor(ui.Hex("#F1F5F9"))
-		})
-}
-
-func renderKeyHint(c *ui.Context, key, label string) {
-	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-		renderKeyCap(c, key)
-		ui.Text(c, label).FontSize(12).TextColor(ui.Hex("#94A3B8"))
-	})
-}
-
-func (app *AppState) view(c *ui.Context) {
-	c.SetTheme(ui.DarkTheme())
-
-	// 键盘快捷键监听
-	c.OnShortcut(0, ui.KeySpace, func() {
-		if app.currentTab == TabRoulette {
-			app.roll()
-		}
-	})
-	c.OnShortcut(0, ui.KeyEnter, func() {
-		if app.currentTab == TabRoulette {
-			app.launch()
-		}
-	})
-
-	// 根容器：SteamOS 深蓝黑渐变画布
-	ui.Column(c).
-		Fill().
-		LinearGradient(ui.LinearGradient{
-			From:  ui.Hex("#0A0F1A"),
-			To:    ui.Hex("#131D31"),
-			Angle: 155,
-			Oklab: true,
-		}).
-		Children(func() {
-			// 1. 顶部悬浮主机导航栏
-			ui.Row(c).
-				AlignItems(ui.Center).
-				Padding(18, 32).
-				Gap(16).
-				Children(func() {
-					// 品牌标识
-					ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-						ui.Box(c).
-							Size(10, 24).
-							Radius(5).
-							LinearGradient(ui.LinearGradient{
-								From:  ui.Hex("#38BDF8"),
-								To:    ui.Hex("#1A9FFF"),
-								Angle: 180,
-							})
-						ui.Text(c, "DeckHero").FontSize(20).Bold().TextColor(ui.Hex("#F8FAFC"))
-					})
-
-					ui.Spacer(c)
-
-					// 居中胶囊导航栏
-					ui.Row(c).
-						AlignItems(ui.Center).
-						Gap(6).
-						Padding(5, 8).
-						Radius(999).
-						Background(ui.RGBA(15, 23, 42, 0.80)).
-						Border(1, ui.RGBA(255, 255, 255, 0.08)).
-						Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.35)).
-						Children(func() {
-							renderKeyCap(c, "L1")
-
-							navTabs := []struct {
-								tab   Tab
-								label string
-							}{
-								{TabRoulette, "游戏抽选"},
-								{TabClash, "网络加速"},
-								{TabSettings, "设置"},
-							}
-
-							for _, item := range navTabs {
-								isSelected := (app.currentTab == item.tab)
-								btn := ui.Button(c, item.label).
-									FontSize(14).
-									Padding(8, 22).
-									Radius(999)
-
-								if isSelected {
-									btn.LinearGradient(ui.LinearGradient{
-										From:  ui.Hex("#1A9FFF"),
-										To:    ui.Hex("#0070F3"),
-										Angle: 135,
-									}).
-										TextColor(ui.Hex("#FFFFFF")).
-										Bold().
-										Shadow(0, 4, 14, 0, ui.RGBA(26, 159, 255, 0.40))
-								} else {
-									btn.Background(ui.Transparent).
-										Border(0, ui.Transparent).
-										TextColor(ui.Hex("#94A3B8"))
-								}
-
-								targetTab := item.tab
-								if btn.Clicked() {
-									app.currentTab = targetTab
-									mygo.Haptics.Selection()
-								}
-							}
-
-							renderKeyCap(c, "R1")
-						})
-
-					ui.Spacer(c)
-
-					// 右侧极简状态胶囊
-					dotColor := ui.Hex("#64748B")
-					statusText := "加速未开启"
-					textColor := ui.Hex("#94A3B8")
-					if app.clashActive {
-						dotColor = ui.Hex("#10B981")
-						statusText = "加速运行中"
-						textColor = ui.Hex("#E2E8F0")
-					}
-					ui.Row(c).
-						AlignItems(ui.Center).
-						Gap(8).
-						Padding(7, 14).
-						Radius(999).
-						Background(ui.RGBA(15, 23, 42, 0.65)).
-						Border(1, ui.RGBA(255, 255, 255, 0.08)).
-						Children(func() {
-							ui.Box(c).Size(8, 8).Radius(4).Background(dotColor)
-							ui.Text(c, statusText).FontSize(13).TextColor(textColor)
-						})
-				})
-
-			// 2. 主舞台区域（无分割线，居中呼吸感）
-			ui.Scroll(c).Grow(1).Padding(12, 40).Children(func() {
-				switch app.currentTab {
-				case TabRoulette:
-					app.viewRoulette(c)
-				case TabClash:
-					app.viewClash(c)
-				case TabSettings:
-					app.viewSettings(c)
-				}
-			})
-
-			// 3. 底部主机键帽提示条
-			ui.Row(c).
-				AlignItems(ui.Center).
-				Padding(12, 32).
-				Gap(20).
-				Background(ui.RGBA(7, 10, 18, 0.82)).
-				Border(1, ui.RGBA(255, 255, 255, 0.05)).
-				Children(func() {
-					renderKeyHint(c, "L1 / R1", "切换页面")
-					switch app.currentTab {
-					case TabRoulette:
-						renderKeyHint(c, "A", "随机抽选")
-						renderKeyHint(c, "Y", "启动游戏")
-						renderKeyHint(c, "◀ ▶", "切换游戏")
-					case TabClash:
-						renderKeyHint(c, "◀ ▶ ▲ ▼", "选择操作")
-						renderKeyHint(c, "A", "确认执行")
-						if app.qrOpen {
-							renderKeyHint(c, "B", "关闭二维码")
-						}
-					case TabSettings:
-						renderKeyHint(c, "▲ ▼", "选择操作")
-						renderKeyHint(c, "A", "确认执行")
-						if app.confirmUninstall {
-							renderKeyHint(c, "B", "取消")
-						}
-					}
-
-					ui.Spacer(c)
-
-					ui.Text(c, app.statusMsg).FontSize(12).TextColor(ui.Hex("#64748B"))
-				})
-		})
-}
-
-// 游戏抽选主舞台：大屏双栏海报 Hero 布局
-func (app *AppState) viewRoulette(c *ui.Context) {
-	ui.Column(c).Fill().Center().Children(func() {
-		if app.selected != nil {
-			posterBorder := ui.RGBA(255, 255, 255, 0.14)
-			posterShadow := ui.RGBA(0, 0, 0, 0.60)
-			if app.isRolling {
-				posterBorder = ui.Hex("#38BDF8")
-				posterShadow = ui.RGBA(56, 189, 248, 0.35)
-			}
-
-			ui.Row(c).AlignItems(ui.Center).Gap(52).Children(func() {
-				// 左侧：大尺寸竖版游戏海报
-				if app.coverBitmap != nil {
-					ui.Image(c, app.coverBitmap).
-						Size(240, 360).
-						Radius(16).
-						Fit(ui.Cover).
-						Border(2, posterBorder).
-						Shadow(0, 20, 44, 0, posterShadow)
-				} else {
-					ui.Column(c).
-						Size(240, 360).
-						Center().
-						Radius(16).
-						LinearGradient(ui.LinearGradient{
-							From:  ui.Hex("#1E293B"),
-							To:    ui.Hex("#0F172A"),
-							Angle: 160,
-						}).
-						Border(2, posterBorder).
-						Shadow(0, 20, 44, 0, posterShadow).
-						Padding(24).
-						Gap(12).
-						Children(func() {
-							ui.Text(c, app.selected.Name).
-								FontSize(20).
-								Bold().
-								TextAlign(ui.Center).
-								TextColor(ui.Hex("#E2E8F0"))
-							ui.Text(c, "暂无封面海报").
-								FontSize(12).
-								TextColor(ui.Hex("#64748B"))
-						})
-				}
-
-				// 右侧：大标题 + 元信息 + 主机级大号操作按钮
-				ui.Column(c).Width(460).Gap(18).Children(func() {
-					// 顶部眉毛标签
-					ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-						ui.Box(c).
-							Background(ui.RGBA(56, 189, 248, 0.14)).
-							Border(1, ui.RGBA(56, 189, 248, 0.30)).
-							Radius(6).
-							Padding(4, 10).
-							Children(func() {
-								ui.Text(c, fmt.Sprintf("游戏库  %d / %d", app.selectedGameIndex(), app.gamesCount)).
-									FontSize(12).
-									Bold().
-									TextColor(ui.Hex("#38BDF8"))
-							})
-					})
-
-					// 超大游戏标题
-					ui.Text(c, app.selected.Name).
-						FontSize(34).
-						Bold().
-						TextColor(ui.Hex("#F8FAFC"))
-
-					// 安装目录副信息
-					if app.selected.InstallDir != "" {
-						ui.Text(c, app.selected.InstallDir).
-							FontSize(14).
-							TextColor(ui.Hex("#64748B"))
-					}
-
-					// 核心双操作大按钮
-					ui.Row(c).Gap(14).Padding(10, 0).Children(func() {
-						if ui.Button(c, "启动游戏").
-							FontSize(16).
-							Bold().
-							Padding(14, 34).
-							Radius(12).
-							LinearGradient(ui.LinearGradient{
-								From:  ui.Hex("#1A9FFF"),
-								To:    ui.Hex("#0068E8"),
-								Angle: 135,
-							}).
-							TextColor(ui.Hex("#FFFFFF")).
-							Shadow(0, 8, 24, 0, ui.RGBA(26, 159, 255, 0.38)).
-							Clicked() {
-							app.launch()
-							c.Toast(fmt.Sprintf("正在唤起 Steam 启动《%s》", app.selected.Name))
-						}
-
-						rollLabel := "随机换一个"
-						if app.isRolling {
-							rollLabel = "正在抽取..."
-						}
-						if ui.Button(c, rollLabel).
-							FontSize(16).
-							Padding(14, 28).
-							Radius(12).
-							Background(ui.RGBA(255, 255, 255, 0.08)).
-							Border(1, ui.RGBA(255, 255, 255, 0.14)).
-							TextColor(ui.Hex("#F1F5F9")).
-							Clicked() {
-							app.roll()
-						}
-					})
-
-					// 轻量化左右切换控制
-					if len(app.games) > 1 {
-						ui.Row(c).Gap(10).Children(func() {
-							if ui.Button(c, "◀  上一款").
-								FontSize(13).
-								Padding(8, 16).
-								Radius(8).
-								Background(ui.RGBA(255, 255, 255, 0.04)).
-								Border(1, ui.RGBA(255, 255, 255, 0.08)).
-								TextColor(ui.Hex("#94A3B8")).
-								Clicked() {
-								app.navigateGame(-1)
-							}
-							if ui.Button(c, "下一款  ▶").
-								FontSize(13).
-								Padding(8, 16).
-								Radius(8).
-								Background(ui.RGBA(255, 255, 255, 0.04)).
-								Border(1, ui.RGBA(255, 255, 255, 0.08)).
-								TextColor(ui.Hex("#94A3B8")).
-								Clicked() {
-								app.navigateGame(1)
-							}
-						})
-					}
-				})
-			})
-		} else {
-			ui.Column(c).
-				Center().
-				Gap(14).
-				Padding(40).
-				Radius(16).
-				Background(ui.RGBA(24, 33, 49, 0.72)).
-				Border(1, ui.RGBA(255, 255, 255, 0.08)).
-				Children(func() {
-					ui.Text(c, "未检测到已安装的 Steam 游戏").FontSize(22).Bold().TextColor(ui.Hex("#F8FAFC"))
-					ui.Text(c, "请先在 Steam 中安装游戏后重新打开 DeckHero").
-						FontSize(14).
-						TextColor(ui.Hex("#94A3B8"))
-				})
-		}
-	})
-}
-
-// Clash 网络加速主舞台：居中精致主机卡片
-func (app *AppState) viewClash(c *ui.Context) {
-	ui.Column(c).Fill().AlignItems(ui.Center).Padding(12, 0).Children(func() {
-		ui.Column(c).Width(780).Gap(18).Children(func() {
-			// macOS 本地测试提示栏
-			if runtime.GOOS != "linux" {
-				ui.Row(c).
-					Padding(12, 16).
-					Radius(12).
-					Background(ui.RGBA(56, 189, 248, 0.10)).
-					Border(1, ui.RGBA(56, 189, 248, 0.25)).
-					Children(func() {
-						ui.Text(c, "macOS 本地预览模式 · Linux 内核已自动排除，后台加速服务仅在 SteamOS 上运行").
-							FontSize(13).TextColor(ui.Hex("#7DD3FC"))
-					})
-			}
-
-			// SteamOS 首次授权引导栏（仅当尚未配置 Polkit + 系统服务时显示）
-			if runtime.GOOS == "linux" && !app.clashConfigured {
-				if !app.isDesktopMode {
-					ui.Row(c).
-						Padding(14, 18).
-						Radius(12).
-						Background(ui.RGBA(245, 158, 11, 0.12)).
-						Border(1, ui.RGBA(245, 158, 11, 0.35)).
-						Children(func() {
-							ui.Text(c, "首次开启网络加速：请先切换到「桌面模式」打开 DeckHero 完成一次授权，之后在游戏模式即可永久免密启停。").
-								FontSize(13).TextColor(ui.Hex("#FCD34D"))
-						})
-				} else if !app.hasUserPassword {
-					ui.Row(c).
-						AlignItems(ui.Center).
-						Gap(14).
-						Padding(14, 18).
-						Radius(12).
-						Background(ui.RGBA(239, 68, 68, 0.14)).
-						Border(1, ui.RGBA(239, 68, 68, 0.40)).
-						Children(func() {
-							ui.Text(c, "当前 Steam Deck 尚未设置用户密码，请先设置密码后再点击授权启动。").
-								FontSize(13).TextColor(ui.Hex("#FCA5A5"))
-							ui.Spacer(c)
-							if ui.Button(c, "打开密码设置").
-								FontSize(13).
-								Bold().
-								Padding(8, 14).
-								Radius(8).
-								Background(ui.Hex("#DC2626")).
-								TextColor(ui.Hex("#FFFFFF")).
-								Clicked() {
-								if err := clash.OpenPasswordSettings(); err != nil {
-									c.Toast(err.Error())
-								} else {
-									c.Toast("已打开系统用户设置，设好密码后返回点击启动即可")
-								}
-							}
-						})
-				} else {
-					ui.Row(c).
-						Padding(14, 18).
-						Radius(12).
-						Background(ui.RGBA(56, 189, 248, 0.10)).
-						Border(1, ui.RGBA(56, 189, 248, 0.28)).
-						Children(func() {
-							ui.Text(c, "首次使用需授权一次：点击下方「首次授权并启动」输入一次密码，即可完成持久化配置，此后终身免密。").
-								FontSize(13).TextColor(ui.Hex("#7DD3FC"))
-						})
-				}
-			}
-
-			// 主状态与控制大卡片
-			ui.Column(c).
-				Radius(16).
-				Background(ui.RGBA(24, 33, 49, 0.88)).
-				Border(1, ui.RGBA(255, 255, 255, 0.08)).
-				Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.40)).
-				Padding(24).
-				Gap(20).
-				Children(func() {
-					// 状态标题行
-					ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-						statusDot := ui.Hex("#F59E0B")
-						statusTitle := "网络加速未启动"
-						if app.clashActive {
-							statusDot = ui.Hex("#10B981")
-							statusTitle = "网络加速运行中"
-						}
-						ui.Box(c).Size(12, 12).Radius(6).Background(statusDot)
-						ui.Text(c, statusTitle).FontSize(22).Bold().TextColor(ui.Hex("#F8FAFC"))
-
-						ui.Spacer(c)
-
-						autoLabel := "开机自启 · 关闭"
-						autoBg := ui.RGBA(255, 255, 255, 0.06)
-						autoFg := ui.Hex("#94A3B8")
-						if app.clashEnabled {
-							autoLabel = "开机自启 · 已开启"
-							autoBg = ui.RGBA(16, 185, 129, 0.15)
-							autoFg = ui.Hex("#34D399")
-						}
-						ui.Box(c).
-							Background(autoBg).
-							Radius(999).
-							Padding(5, 12).
-							Children(func() {
-								ui.Text(c, autoLabel).FontSize(12).Bold().TextColor(autoFg)
-							})
-					})
-
-					// 指标信息条（3 列精致数据块）
-					ui.Row(c).Gap(12).Children(func() {
-						renderMetric := func(label, val string) {
-							ui.Column(c).
-								Grow(1).
-								Padding(12, 14).
-								Radius(10).
-								Background(ui.RGBA(11, 16, 27, 0.65)).
-								Border(1, ui.RGBA(255, 255, 255, 0.05)).
-								Gap(4).
-								Children(func() {
-									ui.Text(c, label).FontSize(11).TextColor(ui.Hex("#64748B"))
-									ui.Text(c, val).FontSize(14).Bold().TextColor(ui.Hex("#E2E8F0"))
-								})
-						}
-						renderMetric("内核版本", app.clashVersion)
-						renderMetric("混合代理端口", "127.0.0.1:7890")
-						renderMetric("控制面板地址", "127.0.0.1:9090")
-					})
-
-					// 主操作按钮行（带手柄焦点高亮环）
-					ui.Row(c).Gap(12).Children(func() {
-						webBtn := ui.Button(c, "打开控制面板").
-							FontSize(15).
-							Bold().
-							Padding(12, 24).
-							Radius(10).
-							LinearGradient(ui.LinearGradient{
-								From:  ui.Hex("#1A9FFF"),
-								To:    ui.Hex("#0068E8"),
-								Angle: 135,
-							}).
-							TextColor(ui.Hex("#FFFFFF"))
-						if app.clashFocus == 0 {
-							webBtn.Border(2.5, ui.Hex("#E0F2FE")).
-								Shadow(0, 0, 20, 0, ui.RGBA(56, 189, 248, 0.65))
-						} else {
-							webBtn.Shadow(0, 6, 18, 0, ui.RGBA(26, 159, 255, 0.25))
-						}
-						if webBtn.Clicked() {
-							app.clashFocus = 0
-							app.triggerClashOpenWebUI()
-							c.Toast("正在打开 MetaCubeXD 控制面板")
-						}
-
-						if !app.clashActive {
-							startLabel := "启动加速"
-							if app.clashBusy {
-								startLabel = "正在处理..."
-							} else if runtime.GOOS == "linux" && !app.clashConfigured {
-								startLabel = "首次授权并启动"
-							}
-							startBtn := ui.Button(c, startLabel).
-								FontSize(15).
-								Padding(12, 22).
-								Radius(10).
-								Background(ui.RGBA(16, 185, 129, 0.16)).
-								TextColor(ui.Hex("#34D399")).
-								Bold()
-							if app.clashFocus == 1 {
-								startBtn.Border(2.5, ui.Hex("#38BDF8")).
-									Shadow(0, 0, 18, 0, ui.RGBA(56, 189, 248, 0.55))
-							} else {
-								startBtn.Border(1, ui.RGBA(16, 185, 129, 0.35))
-							}
-							if startBtn.Clicked() {
-								app.clashFocus = 1
-								app.triggerClashToggleService()
-							}
-						} else {
-							stopLabel := "停止加速"
-							if app.clashBusy {
-								stopLabel = "正在处理..."
-							}
-							stopBtn := ui.Button(c, stopLabel).
-								FontSize(15).
-								Padding(12, 22).
-								Radius(10).
-								Background(ui.RGBA(239, 68, 68, 0.14)).
-								TextColor(ui.Hex("#FCA5A5")).
-								Bold()
-							if app.clashFocus == 1 {
-								stopBtn.Border(2.5, ui.Hex("#38BDF8")).
-									Shadow(0, 0, 18, 0, ui.RGBA(56, 189, 248, 0.55))
-							} else {
-								stopBtn.Border(1, ui.RGBA(239, 68, 68, 0.35))
-							}
-							if stopBtn.Clicked() {
-								app.clashFocus = 1
-								app.triggerClashToggleService()
-							}
-						}
-
-						autoBtnLabel := "开启自启"
-						autoTextColor := ui.Hex("#E2E8F0")
-						if app.clashEnabled {
-							autoBtnLabel = "关闭自启"
-							autoTextColor = ui.Hex("#94A3B8")
-						}
-						autoBtn := ui.Button(c, autoBtnLabel).
-							FontSize(15).
-							Padding(12, 20).
-							Radius(10).
-							Background(ui.RGBA(255, 255, 255, 0.06)).
-							TextColor(autoTextColor)
-						if app.clashFocus == 2 {
-							autoBtn.Border(2.5, ui.Hex("#38BDF8")).
-								Shadow(0, 0, 18, 0, ui.RGBA(56, 189, 248, 0.55))
-						} else {
-							autoBtn.Border(1, ui.RGBA(255, 255, 255, 0.12))
-						}
-						if autoBtn.Clicked() {
-							app.clashFocus = 2
-							app.triggerClashToggleAutoStart()
-						}
-					})
-				})
-
-			// 原生 UI 订阅导入卡片（支持手机扫码免打字推送 + 手动粘贴）
-			ui.Column(c).
-				Radius(16).
-				Background(ui.RGBA(24, 33, 49, 0.88)).
-				Border(1, ui.RGBA(255, 255, 255, 0.08)).
-				Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.32)).
-				Padding(24).
-				Gap(14).
-				Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Gap(4).Children(func() {
-							ui.Text(c, "订阅配置").FontSize(16).Bold().TextColor(ui.Hex("#F8FAFC"))
-							ui.Text(c, "推荐用手机扫码推送订阅链接，免去掌机打字；也可直接粘贴链接导入。").
-								FontSize(13).
-								TextColor(ui.Hex("#94A3B8"))
-						})
-						ui.Spacer(c)
-
-						qrBtnLabel := "手机扫码导入"
-						if app.qrOpen {
-							qrBtnLabel = "收起二维码"
-						}
-						qrBtn := ui.Button(c, qrBtnLabel).
-							FontSize(14).
-							Bold().
-							Padding(10, 20).
-							Radius(10).
-							Background(ui.RGBA(56, 189, 248, 0.16)).
-							TextColor(ui.Hex("#38BDF8"))
-						if app.clashFocus == 3 {
-							qrBtn.Border(2.5, ui.Hex("#38BDF8")).
-								Shadow(0, 0, 18, 0, ui.RGBA(56, 189, 248, 0.55))
-						} else {
-							qrBtn.Border(1, ui.RGBA(56, 189, 248, 0.35))
-						}
-						if qrBtn.Clicked() {
-							app.clashFocus = 3
-							app.openQRPush()
-						}
-					})
-
-					// 展开的手机扫码推送面板
-					if app.qrOpen && app.qrBitmap != nil {
-						ui.Row(c).
-							AlignItems(ui.Center).
-							Gap(24).
-							Padding(18).
-							Radius(12).
-							Background(ui.RGBA(11, 16, 27, 0.78)).
-							Border(1, ui.RGBA(56, 189, 248, 0.30)).
-							Children(func() {
-								ui.Box(c).
-									Padding(8).
-									Radius(12).
-									Background(ui.Hex("#FFFFFF")).
-									Children(func() {
-										ui.Image(c, app.qrBitmap).Size(168, 168).Fit(ui.Contain)
-									})
-
-								ui.Column(c).Grow(1).Gap(10).Children(func() {
-									ui.Text(c, "手机扫码推送订阅").FontSize(16).Bold().TextColor(ui.Hex("#F8FAFC"))
-									ui.Text(c, "1. 确保手机与 Steam Deck 连接在同一个 Wi-Fi 下").
-										FontSize(13).TextColor(ui.Hex("#CBD5E1"))
-									ui.Text(c, "2. 用手机相机或微信扫描左侧二维码，粘贴订阅链接点发送").
-										FontSize(13).TextColor(ui.Hex("#CBD5E1"))
-									ui.Text(c, "3. 掌机将自动接收、合并配置并重启加速服务").
-										FontSize(13).TextColor(ui.Hex("#CBD5E1"))
-									ui.Text(c, app.qrURL).FontSize(12).TextColor(ui.Hex("#38BDF8"))
-								})
-							})
-					}
-
-					ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(2, 0).Children(func() {
-						ui.TextInput(c, &app.subURL).
-							Placeholder("https://...").
-							Grow(1)
-
-						importLabel := "导入并应用"
-						if app.clashBusy {
-							importLabel = "导入中..."
-						}
-						importBtn := ui.Button(c, importLabel).
-							FontSize(14).
-							Bold().
-							Padding(10, 22).
-							Radius(10).
-							Background(ui.RGBA(255, 255, 255, 0.10)).
-							TextColor(ui.Hex("#F8FAFC"))
-						if app.clashFocus == 4 {
-							importBtn.Border(2.5, ui.Hex("#38BDF8")).
-								Shadow(0, 0, 18, 0, ui.RGBA(56, 189, 248, 0.55))
-						} else {
-							importBtn.Border(1, ui.RGBA(255, 255, 255, 0.16))
-						}
-						if importBtn.Clicked() {
-							app.clashFocus = 4
-							app.triggerClashImportSub()
-						}
-					})
-				})
-		})
-	})
-}
-
-// 设置页面主舞台：居中极简卡片（支持手柄 ▲/▼ 选择与 A 键确认）
-func (app *AppState) viewSettings(c *ui.Context) {
-	ui.Column(c).Fill().AlignItems(ui.Center).Padding(12, 0).Children(func() {
-		ui.Column(c).Width(780).Gap(18).Children(func() {
-			// 卡片 1：添加到 Steam 游戏模式
-			ui.Column(c).
-				Radius(16).
-				Background(ui.RGBA(24, 33, 49, 0.88)).
-				Border(1, ui.RGBA(255, 255, 255, 0.08)).
-				Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.40)).
-				Padding(24).
-				Gap(14).
-				Children(func() {
-					ui.Text(c, "添加到 Steam 游戏模式").FontSize(18).Bold().TextColor(ui.Hex("#F8FAFC"))
-					ui.Text(c, "通过 SteamOS 官方接口注册到「非 Steam 游戏」库，之后即可在游戏模式直接全屏启动并用手柄操作。").
-						FontSize(14).
-						TextColor(ui.Hex("#94A3B8"))
-
-					ui.Row(c).Padding(6, 0).Children(func() {
-						addBtn := ui.Button(c, "添加到 Steam 游戏模式").
-							FontSize(15).
-							Bold().
-							Padding(12, 26).
-							Radius(10).
-							LinearGradient(ui.LinearGradient{
-								From:  ui.Hex("#1A9FFF"),
-								To:    ui.Hex("#0068E8"),
-								Angle: 135,
-							}).
-							TextColor(ui.Hex("#FFFFFF"))
-						if app.settingsFocus == 0 {
-							addBtn.Border(2.5, ui.Hex("#E0F2FE")).
-								Shadow(0, 0, 20, 0, ui.RGBA(56, 189, 248, 0.60))
-						} else {
-							addBtn.Shadow(0, 6, 18, 0, ui.RGBA(26, 159, 255, 0.25))
-						}
-						if addBtn.Clicked() {
-							app.settingsFocus = 0
-							app.confirmUninstall = false
-							app.triggerSettingsAddToSteam()
-							c.Toast(app.statusMsg)
-						}
-					})
-
-					ui.Text(c, "如需移除，请在 Steam 库中右键 DeckHero ➔ 管理 ➔ 从库中移除非 Steam 游戏。").
-						FontSize(12).
-						TextColor(ui.Hex("#64748B"))
-				})
-
-			// 卡片 2：彻底卸载 DeckHero
-			ui.Column(c).
-				Radius(16).
-				Background(ui.RGBA(24, 33, 49, 0.88)).
-				Border(1, ui.RGBA(239, 68, 68, 0.18)).
-				Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.40)).
-				Padding(24).
-				Gap(14).
-				Children(func() {
-					ui.Text(c, "卸载 DeckHero").FontSize(18).Bold().TextColor(ui.Hex("#F8FAFC"))
-					ui.Text(c, "彻底移除程序本体、内核、全部配置（~/.config/deckhero）以及系统网络加速服务，零残留。").
-						FontSize(14).
-						TextColor(ui.Hex("#94A3B8"))
-
-					if runtime.GOOS == "linux" && app.clashConfigured && !app.isDesktopMode {
-						ui.Row(c).
-							Padding(10, 14).
-							Radius(8).
-							Background(ui.RGBA(245, 158, 11, 0.12)).
-							Border(1, ui.RGBA(245, 158, 11, 0.30)).
-							Children(func() {
-								ui.Text(c, "当前已启用系统级网络加速，请切换到「桌面模式」点击卸载以彻底清理系统服务。").
-									FontSize(12).TextColor(ui.Hex("#FCD34D"))
-							})
-					}
-
-					ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(6, 0).Children(func() {
-						uninstallLabel := "卸载 DeckHero"
-						btnBg := ui.RGBA(239, 68, 68, 0.14)
-						btnFg := ui.Hex("#FCA5A5")
-						if app.confirmUninstall {
-							uninstallLabel = "再次点击确认彻底卸载"
-							btnBg = ui.Hex("#DC2626")
-							btnFg = ui.Hex("#FFFFFF")
-						}
-						unBtn := ui.Button(c, uninstallLabel).
-							FontSize(15).
-							Bold().
-							Padding(12, 24).
-							Radius(10).
-							Background(btnBg).
-							TextColor(btnFg)
-						if app.settingsFocus == 1 {
-							unBtn.Border(2.5, ui.Hex("#38BDF8")).
-								Shadow(0, 0, 18, 0, ui.RGBA(56, 189, 248, 0.55))
-						} else {
-							unBtn.Border(1, ui.RGBA(239, 68, 68, 0.35))
-						}
-						if unBtn.Clicked() {
-							app.settingsFocus = 1
-							app.triggerSettingsUninstall()
-						}
-
-						if app.confirmUninstall {
-							if ui.Button(c, "取消").
-								FontSize(14).
-								Padding(12, 18).
-								Radius(10).
-								Background(ui.RGBA(255, 255, 255, 0.08)).
-								Border(1, ui.RGBA(255, 255, 255, 0.14)).
-								TextColor(ui.Hex("#E2E8F0")).
-								Clicked() {
-								app.confirmUninstall = false
-								app.statusMsg = "已取消卸载"
-							}
-						}
-					})
-				})
-		})
-	})
 }
 
 // ----------------- 程序入口 -----------------
