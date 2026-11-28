@@ -495,6 +495,9 @@ func (app *AppState) startGamepadPoller() {
 						case TabRoulette:
 							app.roll()
 						case TabClash:
+							if app.qrOpen {
+								return
+							}
 							switch app.clashFocus {
 							case 0:
 								app.triggerClashOpenWebUI()
@@ -537,6 +540,9 @@ func (app *AppState) startGamepadPoller() {
 								}
 							}
 						case TabClash:
+							if app.qrOpen {
+								return
+							}
 							// 整行列表：纯 ▲ / ▼ 上下顺滑移动焦点 (0..3)
 							if goUp && app.clashFocus > 0 {
 								app.clashFocus--

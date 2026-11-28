@@ -304,10 +304,11 @@ func (app *AppState) view(c *ui.Context) {
 						renderKeyHint(c, "Y", "启动游戏")
 						renderKeyHint(c, "◀ ▶", "切换游戏")
 					case TabClash:
-						renderKeyHint(c, "▲ ▼", "选择操作")
-						renderKeyHint(c, "A", "确认执行")
 						if app.qrOpen {
-							renderKeyHint(c, "B", "关闭二维码")
+							renderKeyHint(c, "B", "返回网络加速")
+						} else {
+							renderKeyHint(c, "▲ ▼", "选择操作")
+							renderKeyHint(c, "A", "确认执行")
 						}
 					case TabSettings:
 						renderKeyHint(c, "▲ ▼", "选择操作")
@@ -478,6 +479,11 @@ func (app *AppState) viewRoulette(c *ui.Context) {
 
 // 网络加速主舞台：Apple TV 磨砂状态卡片 + 4 行纯上下手柄操作列表
 func (app *AppState) viewClash(c *ui.Context) {
+	if app.qrOpen {
+		app.viewClashQR(c)
+		return
+	}
+
 	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(4, 0).Children(func() {
 		ui.Column(c).Width(680).Gap(12).Children(func() {
 			// 引导 / 环境提示条
@@ -659,69 +665,125 @@ func (app *AppState) viewClash(c *ui.Context) {
 						app.triggerClashToggleAutoStart()
 					}
 
-					// Row 3: 手机扫码导入订阅
-					qrRight := "扫码"
-					if app.qrOpen {
-						qrRight = "收起"
-					}
+					// Row 3: 手机扫码导入订阅（点击进入独立二级页面）
 					if renderListRow(c, "手机扫码导入订阅", "局域网免打字推送订阅链接或 YAML 配置", app.clashFocus == 3, func() {
-						ui.Box(c).
-							Background(ui.RGBA(56, 189, 248, 0.16)).
-							Border(1, ui.RGBA(56, 189, 248, 0.30)).
-							Radius(8).
-							Padding(5, 12).
-							Children(func() {
-								ui.Text(c, qrRight).FontSize(12).Bold().TextColor(ui.Hex("#38BDF8"))
-							})
+						ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+							ui.Box(c).
+								Background(ui.RGBA(56, 189, 248, 0.16)).
+								Border(1, ui.RGBA(56, 189, 248, 0.30)).
+								Radius(8).
+								Padding(5, 12).
+								Children(func() {
+									ui.Text(c, "扫码").FontSize(12).Bold().TextColor(ui.Hex("#38BDF8"))
+								})
+							ui.Text(c, "›").FontSize(22).TextColor(ui.Hex("#94A3B8"))
+						})
 					}) {
 						app.clashFocus = 3
 						app.openQRPush()
 					}
+				})
+		})
+	})
+}
 
-					// 展开的扫码面板 + 手动链接输入（展开时丝滑呈现在卡片底部）
-					if app.qrOpen && app.qrBitmap != nil {
-						ui.Column(c).
-							Padding(16).
-							Radius(12).
-							Background(ui.RGBA(10, 15, 26, 0.82)).
-							Border(1, ui.RGBA(56, 189, 248, 0.28)).
-							Gap(14).
-							Children(func() {
-								ui.Row(c).AlignItems(ui.Center).Gap(20).Children(func() {
-									ui.Box(c).
-										Padding(7).
-										Radius(12).
-										Background(ui.Hex("#FFFFFF")).
-										Children(func() {
-											ui.Image(c, app.qrBitmap).Size(148, 148).Fit(ui.Contain)
-										})
+// 手机扫码导入订阅 · 独立二级页面（1280x800 一屏完整居中，按 B 返回）
+func (app *AppState) viewClashQR(c *ui.Context) {
+	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(8, 0).Children(func() {
+		ui.Column(c).Width(720).Gap(16).Children(func() {
+			// 二级页顶栏：返回按钮 + 页面标题
+			ui.Row(c).AlignItems(ui.Center).Gap(14).Children(func() {
+				backBtn := ui.ButtonBase(c).
+					Padding(8, 16).
+					Radius(999).
+					Gap(8).
+					Background(ui.RGBA(255, 255, 255, 0.08)).
+					Border(1, ui.RGBA(255, 255, 255, 0.14)).
+					Children(func() {
+						renderCircleKey(c, "B", false)
+						ui.Text(c, "返回").FontSize(14).Bold().TextColor(ui.Hex("#F1F5F9"))
+					})
+				if backBtn.Clicked() {
+					app.closeQRPush()
+					app.statusMsg = "已关闭扫码推送服务"
+				}
 
-									ui.Column(c).Grow(1).Gap(8).Children(func() {
-										ui.Text(c, "手机扫码推送订阅").FontSize(15).Bold().TextColor(ui.Hex("#F8FAFC"))
-										ui.Text(c, "1. 确保手机与 Steam Deck 连在同一 Wi-Fi").FontSize(12).TextColor(ui.Hex("#CBD5E1"))
-										ui.Text(c, "2. 手机扫码粘贴订阅链接或 YAML，点击推送").FontSize(12).TextColor(ui.Hex("#CBD5E1"))
-										ui.Text(c, "3. 掌机自动接收、合并配置并重启生效").FontSize(12).TextColor(ui.Hex("#CBD5E1"))
-										ui.Text(c, app.qrURL).FontSize(11).TextColor(ui.Hex("#38BDF8"))
-									})
+				ui.Text(c, "手机扫码导入订阅").FontSize(22).Bold().TextColor(ui.Hex("#F8FAFC"))
+
+				ui.Spacer(c)
+
+				ui.Row(c).
+					AlignItems(ui.Center).
+					Gap(7).
+					Padding(5, 12).
+					Radius(999).
+					Background(ui.RGBA(56, 189, 248, 0.12)).
+					Border(1, ui.RGBA(56, 189, 248, 0.28)).
+					Children(func() {
+						ui.Box(c).Size(7, 7).Radius(4).Background(ui.Hex("#38BDF8"))
+						ui.Text(c, "等待手机推送").FontSize(12).TextColor(ui.Hex("#7DD3FC"))
+					})
+			})
+
+			// 主二维码卡片（大号高对比度二维码 + 清晰步骤引导）
+			ui.Column(c).
+				WidthPercent(100).
+				Radius(18).
+				Background(ui.RGBA(22, 29, 43, 0.86)).
+				Border(1, ui.RGBA(255, 255, 255, 0.10)).
+				Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.45)).
+				Padding(26).
+				Gap(20).
+				Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(32).Children(func() {
+						if app.qrBitmap != nil {
+							ui.Box(c).
+								Padding(12).
+								Radius(16).
+								Background(ui.Hex("#FFFFFF")).
+								Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.35)).
+								Children(func() {
+									ui.Image(c, app.qrBitmap).Size(200, 200).Fit(ui.Contain)
 								})
+						}
 
-								ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-									ui.TextInput(c, &app.subURL).
-										Placeholder("也可在此直接粘贴订阅链接 (https://...)").
-										Grow(1)
-									if ui.Button(c, "导入").
-										FontSize(13).
-										Bold().
-										Padding(8, 16).
-										Radius(8).
-										Background(ui.RGBA(255, 255, 255, 0.12)).
-										TextColor(ui.Hex("#F8FAFC")).
-										Clicked() {
-										app.triggerClashImportSub()
-									}
+						ui.Column(c).Grow(1).Gap(12).Children(func() {
+							ui.Text(c, "免打字，3 步完成配置").FontSize(18).Bold().TextColor(ui.Hex("#F8FAFC"))
+							ui.Text(c, "1. 确保手机与 Steam Deck 连在同一个 Wi-Fi 下").
+								FontSize(14).TextColor(ui.Hex("#CBD5E1"))
+							ui.Text(c, "2. 手机相机或微信扫描左侧二维码，粘贴订阅链接或 YAML").
+								FontSize(14).TextColor(ui.Hex("#CBD5E1"))
+							ui.Text(c, "3. 点击推送，掌机自动合并配置并重启加速服务").
+								FontSize(14).TextColor(ui.Hex("#CBD5E1"))
+
+							ui.Box(c).
+								Padding(7, 12).
+								Radius(8).
+								Background(ui.RGBA(10, 15, 26, 0.72)).
+								Border(1, ui.RGBA(255, 255, 255, 0.08)).
+								Children(func() {
+									ui.Text(c, app.qrURL).FontSize(12).TextColor(ui.Hex("#38BDF8"))
 								})
-							})
-					}
+						})
+					})
+
+					// 底部备选：直接手动粘贴链接
+					ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+						ui.TextInput(c, &app.subURL).
+							Placeholder("或者直接粘贴订阅链接 (https://...)").
+							Grow(1)
+						if ui.Button(c, "导入").
+							FontSize(14).
+							Bold().
+							Padding(9, 20).
+							Radius(10).
+							Background(ui.RGBA(255, 255, 255, 0.12)).
+							Border(1, ui.RGBA(255, 255, 255, 0.16)).
+							TextColor(ui.Hex("#F8FAFC")).
+							Clicked() {
+							app.triggerClashImportSub()
+						}
+					})
 				})
 		})
 	})
