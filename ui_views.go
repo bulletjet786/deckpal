@@ -90,8 +90,8 @@ func renderToggleSwitch(c *ui.Context, on bool) {
 // renderListRow renders a full-width spatial glass list row with crisp Apple TV focus elevation.
 func renderListRow(c *ui.Context, title, subtitle string, focused bool, rightFn func()) bool {
 	row := ui.ButtonBase(c).
-		Fill().
-		Padding(15, 20).
+		WidthPercent(100).
+		Padding(12, 18).
 		Radius(12)
 
 	if focused {
@@ -478,8 +478,8 @@ func (app *AppState) viewRoulette(c *ui.Context) {
 
 // 网络加速主舞台：Apple TV 磨砂状态卡片 + 4 行纯上下手柄操作列表
 func (app *AppState) viewClash(c *ui.Context) {
-	ui.Column(c).Fill().AlignItems(ui.Center).Padding(10, 0).Children(func() {
-		ui.Column(c).Width(680).Gap(16).Children(func() {
+	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(4, 0).Children(func() {
+		ui.Column(c).Width(680).Gap(12).Children(func() {
 			// 引导 / 环境提示条
 			if runtime.GOOS != "linux" {
 				ui.Row(c).
@@ -536,12 +536,13 @@ func (app *AppState) viewClash(c *ui.Context) {
 
 			// 卡片 1：状态总览（Apple TV 磨砂玻璃）
 			ui.Column(c).
+				WidthPercent(100).
 				Radius(18).
 				Background(ui.RGBA(22, 29, 43, 0.84)).
 				Border(1, ui.RGBA(255, 255, 255, 0.10)).
 				Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.42)).
-				Padding(20, 22).
-				Gap(16).
+				Padding(16, 20).
+				Gap(12).
 				Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 						dot := ui.Hex("#F59E0B")
@@ -599,6 +600,7 @@ func (app *AppState) viewClash(c *ui.Context) {
 
 			// 卡片 2：4 行整行操作列表（手柄 ▲ / ▼ 顺滑切换，按 A 执行）
 			ui.Column(c).
+				WidthPercent(100).
 				Radius(18).
 				Background(ui.RGBA(22, 29, 43, 0.84)).
 				Border(1, ui.RGBA(255, 255, 255, 0.10)).
@@ -727,8 +729,8 @@ func (app *AppState) viewClash(c *ui.Context) {
 
 // 设置主舞台：统一 Apple TV 磨砂整行列表（▲ / ▼ + A）
 func (app *AppState) viewSettings(c *ui.Context) {
-	ui.Column(c).Fill().AlignItems(ui.Center).Padding(10, 0).Children(func() {
-		ui.Column(c).Width(680).Gap(16).Children(func() {
+	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(4, 0).Children(func() {
+		ui.Column(c).Width(680).Gap(14).Children(func() {
 			if runtime.GOOS == "linux" && app.clashConfigured && !app.isDesktopMode {
 				ui.Row(c).
 					Padding(12, 16).
