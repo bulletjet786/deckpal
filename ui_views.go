@@ -2,9 +2,11 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"runtime"
 
 	"deckhero/pkg/clash"
+	"deckhero/pkg/files"
 	"deckhero/pkg/steam"
 
 	"github.com/egoist/mygo"
@@ -203,6 +205,7 @@ func (app *AppState) view(c *ui.Context) {
 							}{
 								{TabRoulette, "游戏抽选"},
 								{TabClash, "网络加速"},
+								{TabFiles, "文件管理"},
 								{TabSettings, "设置"},
 							}
 
@@ -277,6 +280,8 @@ func (app *AppState) view(c *ui.Context) {
 					app.viewRoulette(c)
 				case TabClash:
 					app.viewClash(c)
+				case TabFiles:
+					app.viewFiles(c)
 				case TabSettings:
 					app.viewSettings(c)
 				}
@@ -309,6 +314,19 @@ func (app *AppState) view(c *ui.Context) {
 						} else {
 							renderKeyHint(c, "▲ ▼", "选择操作")
 							renderKeyHint(c, "A", "确认执行")
+						}
+					case TabFiles:
+						if app.fmActionOpen {
+							renderKeyHint(c, "◀ ▶", "选择操作")
+							renderKeyHint(c, "A", "执行")
+							renderKeyHint(c, "B", "取消")
+						} else {
+							renderKeyHint(c, "A", "打开/操作")
+							renderKeyHint(c, "B", "上级")
+							renderKeyHint(c, "X", "操作菜单")
+							if app.fmClipPath != "" {
+								renderKeyHint(c, "Y", "粘贴")
+							}
 						}
 					case TabSettings:
 						renderKeyHint(c, "▲ ▼", "选择操作")
@@ -859,6 +877,303 @@ func (app *AppState) viewSettings(c *ui.Context) {
 						app.triggerSettingsUninstall()
 					}
 				})
+		})
+	})
+}
+
+// 文件管理主舞台：左侧快捷入口 + 右侧磨砂窗口化列表（严格适配 1280x800，零溢出）
+func (app *AppState) viewFiles(c *ui.Context) {
+	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(4, 0).Children(func() {
+		ui.Row(c).Width(1040).Gap(16).Children(func() {
+			// 左侧快捷目录栏
+			ui.Column(c).
+				Width(210).
+				Radius(16).
+				Background(ui.RGBA(22, 29, 43, 0.84)).
+				Border(1, ui.RGBA(255, 255, 255, 0.10)).
+				Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.38)).
+				Padding(12).
+				Gap(6).
+				Children(func() {
+					ui.Text(c, "快捷位置").FontSize(12).Bold().TextColor(ui.Hex("#64748B"))
+
+					for i, sc := range app.fmShortcuts {
+						idx := i
+						shortcut := sc
+						isFocused := (app.fmPanel == 0 && app.fmShortcutIdx == idx && !app.fmActionOpen)
+						isActiveDir := (app.fmDir == filepath.Clean(shortcut.Path))
+
+						btn := ui.ButtonBase(c).
+							WidthPercent(100).
+							Padding(9, 12).
+							Radius(10)
+
+						if isFocused {
+							btn.Background(ui.RGBA(255, 255, 255, 0.12)).
+								Border(1.5, ui.RGBA(224, 242, 254, 0.85)).
+								Shadow(0, 0, 14, 0, ui.RGBA(147, 197, 253, 0.28))
+						} else if isActiveDir {
+							btn.Background(ui.RGBA(56, 189, 248, 0.14)).
+								Border(1, ui.RGBA(56, 189, 248, 0.28))
+						} else {
+							btn.Background(ui.Transparent).
+								Border(1, ui.Transparent)
+						}
+
+						btn.Children(func() {
+							fg := ui.Hex("#CBD5E1")
+							if isActiveDir || isFocused {
+								fg = ui.Hex("#F8FAFC")
+							}
+							ui.Text(c, shortcut.Label).FontSize(13).Bold().TextColor(fg)
+							ui.Spacer(c)
+						})
+
+						if btn.Clicked() {
+							app.fmShortcutIdx = idx
+							app.fmPanel = 1
+							app.fmOpenDir(shortcut.Path)
+						}
+					}
+				})
+
+			// 右侧主文件区
+			ui.Column(c).Grow(1).Gap(10).Children(func() {
+				// 顶栏：上级按钮 + 当前路径 + 剪贴板粘贴按钮
+				ui.Row(c).
+					WidthPercent(100).
+					AlignItems(ui.Center).
+					Gap(10).
+					Padding(10, 14).
+					Radius(14).
+					Background(ui.RGBA(22, 29, 43, 0.84)).
+					Border(1, ui.RGBA(255, 255, 255, 0.10)).
+					Children(func() {
+						upBtn := ui.ButtonBase(c).
+							Padding(5, 11).
+							Radius(8).
+							Background(ui.RGBA(255, 255, 255, 0.08)).
+							Border(1, ui.RGBA(255, 255, 255, 0.12)).
+							Children(func() {
+								ui.Text(c, "‹ 上级").FontSize(12).Bold().TextColor(ui.Hex("#E2E8F0"))
+							})
+						if upBtn.Clicked() {
+							app.fmGoUp()
+						}
+
+						ui.Text(c, app.fmDir).FontSize(13).Bold().TextColor(ui.Hex("#E2E8F0"))
+
+						ui.Spacer(c)
+
+						if app.fmClipPath != "" {
+							opTag := "已复制"
+							if app.fmClipOp == "move" {
+								opTag = "已剪切"
+							}
+							pasteBtn := ui.ButtonBase(c).
+								Padding(5, 12).
+								Radius(999).
+								Gap(6).
+								LinearGradient(ui.LinearGradient{
+									From:  ui.Hex("#38BDF8"),
+									To:    ui.Hex("#1D7AFC"),
+									Angle: 135,
+								}).
+								Children(func() {
+									ui.Text(c, fmt.Sprintf("%s: %s · 粘贴(Y)", opTag, filepath.Base(app.fmClipPath))).
+										FontSize(12).Bold().TextColor(ui.Hex("#FFFFFF"))
+								})
+							if pasteBtn.Clicked() {
+								app.fmPaste()
+							}
+						} else {
+							ui.Text(c, fmt.Sprintf("%d 项", len(app.fmEntries))).
+								FontSize(12).TextColor(ui.Hex("#64748B"))
+						}
+					})
+
+				// 上下文操作条（选中项按 X 或点击文件时出现，不溢出屏幕）
+				if app.fmActionOpen {
+					if cur := app.fmCurrentEntry(); cur != nil {
+						actions := app.fmActionsForCurrent()
+						ui.Row(c).
+							WidthPercent(100).
+							AlignItems(ui.Center).
+							Gap(10).
+							Padding(10, 14).
+							Radius(14).
+							Background(ui.RGBA(15, 23, 42, 0.94)).
+							Border(1.5, ui.RGBA(56, 189, 248, 0.45)).
+							Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.35)).
+							Children(func() {
+								ui.Text(c, cur.Name).FontSize(13).Bold().TextColor(ui.Hex("#7DD3FC"))
+								ui.Spacer(c)
+
+								for i, act := range actions {
+									idx := i
+									action := act
+									focused := (app.fmActionIdx == idx)
+
+									label := action
+									bg := ui.RGBA(255, 255, 255, 0.08)
+									fg := ui.Hex("#F1F5F9")
+									if action == "解压" {
+										bg = ui.RGBA(16, 185, 129, 0.18)
+										fg = ui.Hex("#34D399")
+									} else if action == "删除" {
+										if app.fmConfirmDelete && focused {
+											label = "确认删除!"
+											bg = ui.Hex("#DC2626")
+											fg = ui.Hex("#FFFFFF")
+										} else {
+											bg = ui.RGBA(239, 68, 68, 0.16)
+											fg = ui.Hex("#FCA5A5")
+										}
+									}
+
+									ab := ui.ButtonBase(c).
+										Padding(6, 14).
+										Radius(8).
+										Background(bg)
+									if focused {
+										ab.Border(1.5, ui.Hex("#E0F2FE")).
+											Shadow(0, 0, 14, 0, ui.RGBA(56, 189, 248, 0.55))
+									} else {
+										ab.Border(1, ui.RGBA(255, 255, 255, 0.12))
+									}
+									ab.Children(func() {
+										ui.Text(c, label).FontSize(13).Bold().TextColor(fg)
+									})
+									if ab.Clicked() {
+										app.fmActionIdx = idx
+										app.fmExecuteAction(action)
+									}
+								}
+
+								cancelBtn := ui.ButtonBase(c).
+									Padding(6, 12).
+									Radius(8).
+									Background(ui.RGBA(255, 255, 255, 0.05)).
+									Children(func() {
+										ui.Text(c, "取消").FontSize(12).TextColor(ui.Hex("#94A3B8"))
+									})
+								if cancelBtn.Clicked() {
+									app.fmActionOpen = false
+									app.fmConfirmDelete = false
+								}
+							})
+					}
+				}
+
+				// 文件列表卡片（固定窗口化渲染 8 行 / 操作栏展开时 7 行，确保 1280x800 永不溢出）
+				ui.Column(c).
+					WidthPercent(100).
+					Radius(16).
+					Background(ui.RGBA(22, 29, 43, 0.84)).
+					Border(1, ui.RGBA(255, 255, 255, 0.10)).
+					Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.38)).
+					Padding(10).
+					Gap(4).
+					Children(func() {
+						if len(app.fmEntries) == 0 {
+							ui.Column(c).WidthPercent(100).Center().Padding(48, 0).Gap(6).Children(func() {
+								ui.Text(c, "当前目录为空").FontSize(16).Bold().TextColor(ui.Hex("#94A3B8"))
+								ui.Text(c, "按 B 返回上一级目录，或按 Y 粘贴剪贴板文件").FontSize(12).TextColor(ui.Hex("#64748B"))
+							})
+							return
+						}
+
+						visibleRows := 8
+						if app.fmActionOpen {
+							visibleRows = 7
+						}
+						total := len(app.fmEntries)
+						start := 0
+						if app.fmSelectedIdx >= visibleRows {
+							start = app.fmSelectedIdx - visibleRows + 1
+						}
+						end := start + visibleRows
+						if end > total {
+							end = total
+							start = end - visibleRows
+							if start < 0 {
+								start = 0
+							}
+						}
+
+						for i := start; i < end; i++ {
+							idx := i
+							entry := app.fmEntries[idx]
+							focused := (app.fmPanel == 1 && app.fmSelectedIdx == idx)
+
+							row := ui.ButtonBase(c).
+								WidthPercent(100).
+								Padding(9, 14).
+								Gap(12).
+								Radius(10)
+
+							if focused {
+								row.Background(ui.RGBA(255, 255, 255, 0.10)).
+									Border(1.5, ui.RGBA(224, 242, 254, 0.85)).
+									Shadow(0, 0, 16, 0, ui.RGBA(147, 197, 253, 0.25))
+							} else {
+								row.Background(ui.RGBA(255, 255, 255, 0.02)).
+									Border(1, ui.RGBA(255, 255, 255, 0.04))
+							}
+
+							tag := "FILE"
+							tagBg := ui.RGBA(255, 255, 255, 0.07)
+							tagFg := ui.Hex("#94A3B8")
+							rightText := files.FormatSize(entry.Size)
+							if entry.IsDir {
+								tag = "DIR"
+								tagBg = ui.RGBA(56, 189, 248, 0.16)
+								tagFg = ui.Hex("#38BDF8")
+								rightText = "目录 ›"
+							} else if entry.IsArchive {
+								tag = "ZIP"
+								tagBg = ui.RGBA(16, 185, 129, 0.16)
+								tagFg = ui.Hex("#34D399")
+							}
+
+							row.Children(func() {
+								ui.Box(c).
+									Width(40).
+									Center().
+									Padding(2, 0).
+									Radius(5).
+									Background(tagBg).
+									Children(func() {
+										ui.Text(c, tag).FontSize(10).Bold().TextColor(tagFg)
+									})
+
+								ui.Text(c, entry.Name).FontSize(14).Bold().TextColor(ui.Hex("#F8FAFC"))
+
+								ui.Spacer(c)
+
+								ui.Text(c, rightText).FontSize(12).TextColor(ui.Hex("#94A3B8"))
+							})
+
+							if row.Clicked() {
+								app.fmPanel = 1
+								app.fmSelectedIdx = idx
+								if entry.IsDir {
+									app.fmOpenDir(entry.Path)
+								} else {
+									app.fmOpenActionMenu()
+								}
+							}
+						}
+
+						// 滚动窗口页码提示
+						if total > visibleRows {
+							ui.Row(c).WidthPercent(100).Padding(4, 8).Children(func() {
+								ui.Text(c, fmt.Sprintf("显示第 %d - %d 项，共 %d 项（▲ / ▼ 滚动）", start+1, end, total)).
+									FontSize(11).TextColor(ui.Hex("#64748B"))
+							})
+						}
+					})
+			})
 		})
 	})
 }

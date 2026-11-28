@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"deckhero/pkg/clash"
+	"deckhero/pkg/files"
 	"deckhero/pkg/steam"
 
 	"github.com/egoist/mygo"
@@ -20,6 +21,7 @@ type Tab int
 const (
 	TabRoulette Tab = iota
 	TabClash
+	TabFiles
 	TabSettings
 	TabCount
 )
@@ -55,6 +57,20 @@ type AppState struct {
 	qrBitmap         *ui.Bitmap
 	qrURL            string
 	qrOpen           bool
+
+	// File Manager Module
+	fmDir           string
+	fmEntries       []files.Entry
+	fmShortcuts     []files.Shortcut
+	fmPanel         int // 0=left shortcuts, 1=right file list
+	fmShortcutIdx   int
+	fmSelectedIdx   int
+	fmClipPath      string
+	fmClipOp        string // "", "copy", "move"
+	fmActionOpen    bool
+	fmActionIdx     int
+	fmConfirmDelete bool
+	fmBusy          bool
 }
 
 func newAppState() *AppState {
@@ -81,6 +97,7 @@ func newAppState() *AppState {
 
 	app.loadGames()
 	app.refreshClashStatus()
+	app.initFileManager()
 	return app
 }
 
@@ -451,6 +468,8 @@ func (app *AppState) startGamepadPoller() {
 					app.win.Update(func() {
 						app.currentTab = (app.currentTab + TabCount - 1) % TabCount
 						app.confirmUninstall = false
+						app.fmActionOpen = false
+						app.fmConfirmDelete = false
 						app.closeQRPush()
 						mygo.Haptics.Selection()
 					})
@@ -463,25 +482,54 @@ func (app *AppState) startGamepadPoller() {
 					app.win.Update(func() {
 						app.currentTab = (app.currentTab + 1) % TabCount
 						app.confirmUninstall = false
+						app.fmActionOpen = false
+						app.fmConfirmDelete = false
 						app.closeQRPush()
 						mygo.Haptics.Selection()
 					})
 				}
 			}
 
-			// B 键 (East): 取消卸载确认或关闭扫码面板
+			// B 键 (East): 返回 / 取消
 			if s.JustPressed(lastState, gamepad.East) {
-				if app.win != nil && (app.confirmUninstall || app.qrOpen) {
+				if app.win != nil {
+					if app.confirmUninstall || app.qrOpen {
+						app.win.Update(func() {
+							if app.qrOpen {
+								app.closeQRPush()
+								app.statusMsg = "已关闭扫码推送服务"
+							}
+							if app.confirmUninstall {
+								app.confirmUninstall = false
+								app.statusMsg = "已取消卸载"
+							}
+							mygo.Haptics.Light()
+						})
+					} else if app.currentTab == TabFiles {
+						app.win.Update(func() {
+							if app.fmActionOpen {
+								app.fmActionOpen = false
+								app.fmConfirmDelete = false
+								app.statusMsg = "已取消操作"
+								mygo.Haptics.Light()
+							} else {
+								app.fmGoUp()
+							}
+						})
+					}
+				}
+			}
+
+			// X 键 (West): 文件管理页呼出当前项操作栏
+			if s.JustPressed(lastState, gamepad.West) {
+				if app.currentTab == TabFiles && app.win != nil {
 					app.win.Update(func() {
-						if app.qrOpen {
-							app.closeQRPush()
-							app.statusMsg = "已关闭扫码推送服务"
+						if app.fmActionOpen {
+							app.fmActionOpen = false
+							app.fmConfirmDelete = false
+						} else if app.fmPanel == 1 {
+							app.fmOpenActionMenu()
 						}
-						if app.confirmUninstall {
-							app.confirmUninstall = false
-							app.statusMsg = "已取消卸载"
-						}
-						mygo.Haptics.Light()
 					})
 				}
 			}
@@ -508,6 +556,26 @@ func (app *AppState) startGamepadPoller() {
 							case 3:
 								app.openQRPush()
 							}
+						case TabFiles:
+							if app.fmActionOpen {
+								actions := app.fmActionsForCurrent()
+								if app.fmActionIdx >= 0 && app.fmActionIdx < len(actions) {
+									app.fmExecuteAction(actions[app.fmActionIdx])
+								}
+							} else if app.fmPanel == 0 {
+								if app.fmShortcutIdx >= 0 && app.fmShortcutIdx < len(app.fmShortcuts) {
+									app.fmOpenDir(app.fmShortcuts[app.fmShortcutIdx].Path)
+									app.fmPanel = 1
+								}
+							} else {
+								if e := app.fmCurrentEntry(); e != nil {
+									if e.IsDir {
+										app.fmOpenDir(e.Path)
+									} else {
+										app.fmOpenActionMenu()
+									}
+								}
+							}
 						case TabSettings:
 							if app.settingsFocus == 0 {
 								app.triggerSettingsAddToSteam()
@@ -519,10 +587,17 @@ func (app *AppState) startGamepadPoller() {
 				}
 			}
 
-			// Y 键 (North): 仅在游戏抽选页启动当前游戏
+			// Y 键 (North): 抽选页启动游戏；文件管理页粘贴剪贴板
 			if s.JustPressed(lastState, gamepad.North) {
-				if app.currentTab == TabRoulette {
+				switch app.currentTab {
+				case TabRoulette:
 					app.launch()
+				case TabFiles:
+					if app.win != nil && !app.fmActionOpen {
+						app.win.Update(func() {
+							app.fmPaste()
+						})
+					}
 				}
 			}
 
@@ -550,6 +625,43 @@ func (app *AppState) startGamepadPoller() {
 							} else if goDown && app.clashFocus < 3 {
 								app.clashFocus++
 								mygo.Haptics.Selection()
+							}
+						case TabFiles:
+							if app.fmActionOpen {
+								actions := app.fmActionsForCurrent()
+								if goLeft && app.fmActionIdx > 0 {
+									app.fmActionIdx--
+									app.fmConfirmDelete = false
+									mygo.Haptics.Selection()
+								} else if goRight && app.fmActionIdx < len(actions)-1 {
+									app.fmActionIdx++
+									app.fmConfirmDelete = false
+									mygo.Haptics.Selection()
+								}
+							} else {
+								if goLeft && app.fmPanel == 1 && len(app.fmShortcuts) > 0 {
+									app.fmPanel = 0
+									mygo.Haptics.Selection()
+								} else if goRight && app.fmPanel == 0 {
+									app.fmPanel = 1
+									mygo.Haptics.Selection()
+								} else if app.fmPanel == 0 {
+									if goUp && app.fmShortcutIdx > 0 {
+										app.fmShortcutIdx--
+										mygo.Haptics.Selection()
+									} else if goDown && app.fmShortcutIdx < len(app.fmShortcuts)-1 {
+										app.fmShortcutIdx++
+										mygo.Haptics.Selection()
+									}
+								} else {
+									if goUp && app.fmSelectedIdx > 0 {
+										app.fmSelectedIdx--
+										mygo.Haptics.Selection()
+									} else if goDown && app.fmSelectedIdx < len(app.fmEntries)-1 {
+										app.fmSelectedIdx++
+										mygo.Haptics.Selection()
+									}
+								}
 							}
 						case TabSettings:
 							if goUp && app.settingsFocus > 0 {
