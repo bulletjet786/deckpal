@@ -236,6 +236,7 @@ func (app *AppState) view(c *ui.Context) {
 									app.currentTab = targetTab
 									app.confirmUninstall = false
 									app.closeQRPush()
+									app.fmCloseReceive()
 									mygo.Haptics.Selection()
 								}
 							}
@@ -316,7 +317,9 @@ func (app *AppState) view(c *ui.Context) {
 							renderKeyHint(c, "A", "确认执行")
 						}
 					case TabFiles:
-						if app.fmActionOpen {
+						if app.fmRecvOpen {
+							renderKeyHint(c, "B", "返回文件管理")
+						} else if app.fmActionOpen {
 							renderKeyHint(c, "◀ ▶", "选择操作")
 							renderKeyHint(c, "A", "执行")
 							renderKeyHint(c, "B", "取消")
@@ -327,6 +330,7 @@ func (app *AppState) view(c *ui.Context) {
 							if app.fmClipPath != "" {
 								renderKeyHint(c, "Y", "粘贴")
 							}
+							renderKeyHint(c, "Start", "接收文件")
 						}
 					case TabSettings:
 						renderKeyHint(c, "▲ ▼", "选择操作")
@@ -883,6 +887,11 @@ func (app *AppState) viewSettings(c *ui.Context) {
 
 // 文件管理主舞台：左侧快捷入口 + 右侧磨砂窗口化列表（严格适配 1280x800，零溢出）
 func (app *AppState) viewFiles(c *ui.Context) {
+	if app.fmRecvOpen {
+		app.viewFilesReceive(c)
+		return
+	}
+
 	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(4, 0).Children(func() {
 		ui.Row(c).Width(1040).Gap(16).Children(func() {
 			// 左侧快捷目录栏
@@ -989,6 +998,18 @@ func (app *AppState) viewFiles(c *ui.Context) {
 						} else {
 							ui.Text(c, fmt.Sprintf("%d 项", len(app.fmEntries))).
 								FontSize(12).TextColor(ui.Hex("#64748B"))
+						}
+
+						recvBtn := ui.ButtonBase(c).
+							Padding(5, 12).
+							Radius(999).
+							Background(ui.RGBA(16, 185, 129, 0.16)).
+							Border(1, ui.RGBA(16, 185, 129, 0.34)).
+							Children(func() {
+								ui.Text(c, "接收文件 (Start)").FontSize(12).Bold().TextColor(ui.Hex("#34D399"))
+							})
+						if recvBtn.Clicked() {
+							app.fmOpenReceive()
 						}
 					})
 
@@ -1174,6 +1195,107 @@ func (app *AppState) viewFiles(c *ui.Context) {
 						}
 					})
 			})
+		})
+	})
+}
+
+// 局域网接收文件 · 独立二级页面（Windows 浏览器拖拽上传至 ~/Downloads，按 B 返回）
+func (app *AppState) viewFilesReceive(c *ui.Context) {
+	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(8, 0).Children(func() {
+		ui.Column(c).Width(760).Gap(16).Children(func() {
+			// 二级页顶栏
+			ui.Row(c).AlignItems(ui.Center).Gap(14).Children(func() {
+				backBtn := ui.ButtonBase(c).
+					Padding(8, 16).
+					Radius(999).
+					Gap(8).
+					Background(ui.RGBA(255, 255, 255, 0.08)).
+					Border(1, ui.RGBA(255, 255, 255, 0.14)).
+					Children(func() {
+						renderCircleKey(c, "B", false)
+						ui.Text(c, "返回").FontSize(14).Bold().TextColor(ui.Hex("#F1F5F9"))
+					})
+				if backBtn.Clicked() {
+					app.fmCloseReceive()
+					app.statusMsg = "已关闭局域网接收服务"
+				}
+
+				ui.Text(c, "局域网接收文件").FontSize(22).Bold().TextColor(ui.Hex("#F8FAFC"))
+
+				ui.Spacer(c)
+
+				ui.Row(c).
+					AlignItems(ui.Center).
+					Gap(7).
+					Padding(5, 12).
+					Radius(999).
+					Background(ui.RGBA(16, 185, 129, 0.14)).
+					Border(1, ui.RGBA(16, 185, 129, 0.30)).
+					Children(func() {
+						ui.Box(c).Size(7, 7).Radius(4).Background(ui.Hex("#34D399"))
+						ui.Text(c, "等待上传").FontSize(12).TextColor(ui.Hex("#6EE7B7"))
+					})
+			})
+
+			// 主接收卡片
+			ui.Column(c).
+				WidthPercent(100).
+				Radius(18).
+				Background(ui.RGBA(22, 29, 43, 0.86)).
+				Border(1, ui.RGBA(255, 255, 255, 0.10)).
+				Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.45)).
+				Padding(26).
+				Gap(20).
+				Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(32).Children(func() {
+						if app.fmRecvQR != nil {
+							ui.Box(c).
+								Padding(12).
+								Radius(16).
+								Background(ui.Hex("#FFFFFF")).
+								Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.35)).
+								Children(func() {
+									ui.Image(c, app.fmRecvQR).Size(196, 196).Fit(ui.Contain)
+								})
+						}
+
+						ui.Column(c).Grow(1).Gap(10).Children(func() {
+							ui.Text(c, "在 Windows 浏览器中打开以下网址").FontSize(14).TextColor(ui.Hex("#94A3B8"))
+							ui.Box(c).
+								Padding(10, 16).
+								Radius(10).
+								Background(ui.RGBA(10, 15, 26, 0.80)).
+								Border(1, ui.RGBA(56, 189, 248, 0.35)).
+								Children(func() {
+									ui.Text(c, app.fmRecvURL).FontSize(22).Bold().TextColor(ui.Hex("#38BDF8"))
+								})
+
+							ui.Text(c, "直接把软件、压缩包或 Mod 拖入浏览器窗口即可满速上传。").
+								FontSize(13).TextColor(ui.Hex("#CBD5E1"))
+							ui.Text(c, fmt.Sprintf("固定保存目录：%s", app.fmRecvDir)).
+								FontSize(12).TextColor(ui.Hex("#64748B"))
+							ui.Text(c, "仅支持上传，不开放下载；按 B 返回后自动关闭端口并定位到下载目录。").
+								FontSize(12).TextColor(ui.Hex("#64748B"))
+						})
+					})
+
+					// 实时已接收文件记录（最多显示最近 4 条）
+					if len(app.fmRecvRecent) > 0 {
+						ui.Column(c).
+							WidthPercent(100).
+							Padding(12, 14).
+							Radius(12).
+							Background(ui.RGBA(16, 185, 129, 0.08)).
+							Border(1, ui.RGBA(16, 185, 129, 0.22)).
+							Gap(6).
+							Children(func() {
+								ui.Text(c, "本次已接收文件").FontSize(12).Bold().TextColor(ui.Hex("#34D399"))
+								for _, item := range app.fmRecvRecent {
+									ui.Text(c, "✓  "+item).FontSize(13).TextColor(ui.Hex("#E2E8F0"))
+								}
+							})
+					}
+				})
 		})
 	})
 }

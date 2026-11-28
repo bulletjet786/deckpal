@@ -71,6 +71,12 @@ type AppState struct {
 	fmActionIdx     int
 	fmConfirmDelete bool
 	fmBusy          bool
+	fmRecvServer    *files.ReceiveServer
+	fmRecvQR        *ui.Bitmap
+	fmRecvURL       string
+	fmRecvDir       string
+	fmRecvOpen      bool
+	fmRecvRecent    []string
 }
 
 func newAppState() *AppState {
@@ -471,6 +477,7 @@ func (app *AppState) startGamepadPoller() {
 						app.fmActionOpen = false
 						app.fmConfirmDelete = false
 						app.closeQRPush()
+						app.fmCloseReceive()
 						mygo.Haptics.Selection()
 					})
 				}
@@ -485,6 +492,7 @@ func (app *AppState) startGamepadPoller() {
 						app.fmActionOpen = false
 						app.fmConfirmDelete = false
 						app.closeQRPush()
+						app.fmCloseReceive()
 						mygo.Haptics.Selection()
 					})
 				}
@@ -507,7 +515,11 @@ func (app *AppState) startGamepadPoller() {
 						})
 					} else if app.currentTab == TabFiles {
 						app.win.Update(func() {
-							if app.fmActionOpen {
+							if app.fmRecvOpen {
+								app.fmCloseReceive()
+								app.statusMsg = "已关闭局域网接收服务"
+								mygo.Haptics.Light()
+							} else if app.fmActionOpen {
 								app.fmActionOpen = false
 								app.fmConfirmDelete = false
 								app.statusMsg = "已取消操作"
@@ -520,9 +532,18 @@ func (app *AppState) startGamepadPoller() {
 				}
 			}
 
+			// Start 键: 文件管理页一键开启/关闭局域网接收文件
+			if s.JustPressed(lastState, gamepad.Start) {
+				if app.currentTab == TabFiles && app.win != nil {
+					app.win.Update(func() {
+						app.fmOpenReceive()
+					})
+				}
+			}
+
 			// X 键 (West): 文件管理页呼出当前项操作栏
 			if s.JustPressed(lastState, gamepad.West) {
-				if app.currentTab == TabFiles && app.win != nil {
+				if app.currentTab == TabFiles && !app.fmRecvOpen && app.win != nil {
 					app.win.Update(func() {
 						if app.fmActionOpen {
 							app.fmActionOpen = false
@@ -557,6 +578,9 @@ func (app *AppState) startGamepadPoller() {
 								app.openQRPush()
 							}
 						case TabFiles:
+							if app.fmRecvOpen {
+								return
+							}
 							if app.fmActionOpen {
 								actions := app.fmActionsForCurrent()
 								if app.fmActionIdx >= 0 && app.fmActionIdx < len(actions) {
@@ -593,7 +617,7 @@ func (app *AppState) startGamepadPoller() {
 				case TabRoulette:
 					app.launch()
 				case TabFiles:
-					if app.win != nil && !app.fmActionOpen {
+					if app.win != nil && !app.fmActionOpen && !app.fmRecvOpen {
 						app.win.Update(func() {
 							app.fmPaste()
 						})
@@ -627,6 +651,9 @@ func (app *AppState) startGamepadPoller() {
 								mygo.Haptics.Selection()
 							}
 						case TabFiles:
+							if app.fmRecvOpen {
+								return
+							}
 							if app.fmActionOpen {
 								actions := app.fmActionsForCurrent()
 								if goLeft && app.fmActionIdx > 0 {
@@ -748,6 +775,7 @@ func main() {
 	log.Println("[DeckHero] Initializing app state with Clash support...")
 	app := newAppState()
 	defer app.closeQRPush()
+	defer app.fmCloseReceive()
 	log.Printf("[DeckHero] Loaded %d installed Steam games\n", app.gamesCount)
 
 	mygo.App.WhenReady(func() {

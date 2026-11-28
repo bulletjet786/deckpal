@@ -9,6 +9,7 @@ import (
 	"deckhero/pkg/steam"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 func (app *AppState) initFileManager() {
@@ -233,4 +234,60 @@ func (app *AppState) fmPaste() {
 			})
 		}
 	}()
+}
+
+func (app *AppState) fmOpenReceive() {
+	if app.fmRecvOpen {
+		app.fmCloseReceive()
+		return
+	}
+	app.fmActionOpen = false
+	app.fmConfirmDelete = false
+
+	recvDir := files.GetReceiveDir()
+	rs, err := files.StartReceiveServer(recvDir, func(name string, size int64) {
+		if app.win != nil {
+			app.win.Update(func() {
+				entry := fmt.Sprintf("%s  (%s)", name, files.FormatSize(size))
+				app.fmRecvRecent = append([]string{entry}, app.fmRecvRecent...)
+				if len(app.fmRecvRecent) > 4 {
+					app.fmRecvRecent = app.fmRecvRecent[:4]
+				}
+				app.statusMsg = fmt.Sprintf("已接收「%s」至下载目录", name)
+				mygo.Haptics.Success()
+			})
+		}
+	})
+	if err != nil {
+		app.statusMsg = fmt.Sprintf("开启局域网接收失败: %v", err)
+		return
+	}
+
+	bm, _ := ui.DecodeBitmap(rs.QRPng)
+	app.fmRecvServer = rs
+	app.fmRecvQR = bm
+	app.fmRecvURL = rs.URL
+	app.fmRecvDir = rs.Dir
+	app.fmRecvRecent = nil
+	app.fmRecvOpen = true
+	app.statusMsg = "局域网接收已开启：在 Windows 浏览器输入屏幕网址即可拖拽上传"
+	mygo.Haptics.Selection()
+}
+
+func (app *AppState) fmCloseReceive() {
+	receivedAny := len(app.fmRecvRecent) > 0
+	recvDir := app.fmRecvDir
+	if app.fmRecvServer != nil {
+		app.fmRecvServer.Close()
+		app.fmRecvServer = nil
+	}
+	app.fmRecvQR = nil
+	app.fmRecvURL = ""
+	app.fmRecvOpen = false
+
+	// 如果刚收到新文件，返回时自动定位到 ~/Downloads 方便直接解压或移动
+	if receivedAny && recvDir != "" {
+		app.fmOpenDir(recvDir)
+		app.fmPanel = 1
+	}
 }
