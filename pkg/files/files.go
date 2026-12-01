@@ -108,7 +108,6 @@ func GetQuickShortcuts(steamRoot string) []Shortcut {
 		}
 	}
 
-	addIfExists("DeckHero 配置", filepath.Join(home, ".config", "deckhero"))
 	return list
 }
 
