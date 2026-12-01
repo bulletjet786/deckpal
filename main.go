@@ -13,8 +13,11 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/game/gamepad"
+	"github.com/egoist/mygo/plugins/preferences"
 	"github.com/egoist/mygo/ui"
 )
+
+const AppVersion = "v0.1.0"
 
 type Tab int
 
@@ -51,8 +54,11 @@ type AppState struct {
 	clashVersion     string
 	subURL           string
 	clashFocus       int // 0=打开控制面板, 1=启停加速, 2=开机自启, 3=手机扫码导入
-	settingsFocus    int // 0=添加到 Steam, 1=卸载 DeckHero
+	settingsFocus    int // 0=添加到 Steam, 1=卸载 DeckHero, 2=版本号, 3=开发者选项·显示网络加速
 	confirmUninstall bool
+	devMode          bool
+	showClashTab     bool
+	versionTapCount  int
 	pushServer       *clash.PushServer
 	qrBitmap         *ui.Bitmap
 	qrURL            string
@@ -89,9 +95,13 @@ func newAppState() *AppState {
 		hasUserPassword: clash.HasUserPassword(),
 	}
 
-	// 在 Linux/SteamOS 上，静默完成免密自举初始化：解压内核/WebUI + 写入桌面快捷方式
+	// 从 mygo/plugins/preferences 加载持久化设置（默认关闭开发者选项与网络加速界面）
+	preferences.Get("developer_mode", &app.devMode)
+	preferences.Get("show_clash_tab", &app.showClashTab)
+
+	// 在 Linux/SteamOS 上，静默完成免密自举初始化：写入桌面快捷方式；仅开启网络加速时按需解压内核/WebUI
 	if runtime.GOOS == "linux" {
-		if clash.HasEmbeddedAssets {
+		if app.showClashTab && clash.HasEmbeddedAssets {
 			if err := clash.ExtractAssets(); err != nil {
 				log.Printf("[clash] 资源提取警告: %v", err)
 			}
@@ -102,9 +112,37 @@ func newAppState() *AppState {
 	}
 
 	app.loadGames()
-	app.refreshClashStatus()
+	if app.showClashTab {
+		app.refreshClashStatus()
+	}
 	app.initFileManager()
 	return app
+}
+
+func (app *AppState) visibleTabs() []Tab {
+	if app.showClashTab {
+		return []Tab{TabRoulette, TabClash, TabFiles, TabSettings}
+	}
+	return []Tab{TabRoulette, TabFiles, TabSettings}
+}
+
+func (app *AppState) switchTabByOffset(offset int) {
+	tabs := app.visibleTabs()
+	idx := 0
+	for i, t := range tabs {
+		if t == app.currentTab {
+			idx = i
+			break
+		}
+	}
+	next := (idx + offset + len(tabs)) % len(tabs)
+	app.currentTab = tabs[next]
+	app.confirmUninstall = false
+	app.fmActionOpen = false
+	app.fmConfirmDelete = false
+	app.closeQRPush()
+	app.fmCloseReceive()
+	mygo.Haptics.Selection()
 }
 
 func (app *AppState) loadGames() {
@@ -426,8 +464,60 @@ func (app *AppState) triggerSettingsUninstall() {
 			}
 			return
 		}
+		if userDataDir, err := mygo.App.Path(mygo.PathUserData); err == nil && userDataDir != "" {
+			_ = os.RemoveAll(userDataDir)
+		}
 		os.Exit(0)
 	}()
+}
+
+func (app *AppState) triggerSettingsVersionTap() {
+	if app.devMode {
+		app.statusMsg = fmt.Sprintf("DeckHero %s · 开发者选项已开启", AppVersion)
+		return
+	}
+	app.versionTapCount++
+	const targetTaps = 13
+	remaining := targetTaps - app.versionTapCount
+	if remaining <= 0 {
+		app.devMode = true
+		app.versionTapCount = 0
+		_ = preferences.Set("developer_mode", true)
+		app.statusMsg = "已开启开发者选项"
+		mygo.Haptics.Success()
+		return
+	}
+	if remaining <= 5 {
+		app.statusMsg = fmt.Sprintf("再点击 %d 次开启开发者选项", remaining)
+	}
+	mygo.Haptics.Light()
+}
+
+func (app *AppState) triggerSettingsToggleClashTab() {
+	app.showClashTab = !app.showClashTab
+	_ = preferences.Set("show_clash_tab", app.showClashTab)
+	if app.showClashTab {
+		if runtime.GOOS == "linux" && clash.HasEmbeddedAssets {
+			go func() {
+				if err := clash.ExtractAssets(); err != nil {
+					log.Printf("[clash] 资源提取警告: %v", err)
+				}
+			}()
+		}
+		app.refreshClashStatus()
+		app.statusMsg = "已显示网络加速界面"
+	} else {
+		app.closeQRPush()
+		app.statusMsg = "已隐藏网络加速界面"
+	}
+	mygo.Haptics.Selection()
+}
+
+func (app *AppState) settingsMaxFocus() int {
+	if app.devMode {
+		return 3
+	}
+	return 2
 }
 
 func (app *AppState) startGamepadPoller() {
@@ -468,32 +558,20 @@ func (app *AppState) startGamepadPoller() {
 			goDown := s.JustPressed(lastState, gamepad.Down) || (stickDir == 4 && lastStickDir != 4)
 			lastStickDir = stickDir
 
-			// L1 / LB: 上一个 Tab
+			// L1 / LB: 上一个可见 Tab
 			if s.JustPressed(lastState, gamepad.LeftShoulder) {
 				if app.win != nil {
 					app.win.Update(func() {
-						app.currentTab = (app.currentTab + TabCount - 1) % TabCount
-						app.confirmUninstall = false
-						app.fmActionOpen = false
-						app.fmConfirmDelete = false
-						app.closeQRPush()
-						app.fmCloseReceive()
-						mygo.Haptics.Selection()
+						app.switchTabByOffset(-1)
 					})
 				}
 			}
 
-			// R1 / RB: 下一个 Tab
+			// R1 / RB: 下一个可见 Tab
 			if s.JustPressed(lastState, gamepad.RightShoulder) {
 				if app.win != nil {
 					app.win.Update(func() {
-						app.currentTab = (app.currentTab + 1) % TabCount
-						app.confirmUninstall = false
-						app.fmActionOpen = false
-						app.fmConfirmDelete = false
-						app.closeQRPush()
-						app.fmCloseReceive()
-						mygo.Haptics.Selection()
+						app.switchTabByOffset(1)
 					})
 				}
 			}
@@ -601,10 +679,17 @@ func (app *AppState) startGamepadPoller() {
 								}
 							}
 						case TabSettings:
-							if app.settingsFocus == 0 {
+							switch app.settingsFocus {
+							case 0:
 								app.triggerSettingsAddToSteam()
-							} else {
+							case 1:
 								app.triggerSettingsUninstall()
+							case 2:
+								app.triggerSettingsVersionTap()
+							case 3:
+								if app.devMode {
+									app.triggerSettingsToggleClashTab()
+								}
 							}
 						}
 					})
@@ -691,12 +776,14 @@ func (app *AppState) startGamepadPoller() {
 								}
 							}
 						case TabSettings:
+							maxFocus := app.settingsMaxFocus()
 							if goUp && app.settingsFocus > 0 {
-								app.settingsFocus = 0
+								app.settingsFocus--
 								app.confirmUninstall = false
 								mygo.Haptics.Selection()
-							} else if goDown && app.settingsFocus < 1 {
-								app.settingsFocus = 1
+							} else if goDown && app.settingsFocus < maxFocus {
+								app.settingsFocus++
+								app.confirmUninstall = false
 								mygo.Haptics.Selection()
 							}
 						}

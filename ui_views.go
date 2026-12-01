@@ -199,19 +199,16 @@ func (app *AppState) view(c *ui.Context) {
 						Children(func() {
 							renderKeyCap(c, "L1")
 
-							navTabs := []struct {
-								tab   Tab
-								label string
-							}{
-								{TabRoulette, "游戏抽选"},
-								{TabClash, "网络加速"},
-								{TabFiles, "文件管理"},
-								{TabSettings, "设置"},
+							tabLabels := map[Tab]string{
+								TabRoulette: "游戏抽选",
+								TabClash:    "网络加速",
+								TabFiles:    "文件管理",
+								TabSettings: "设置",
 							}
 
-							for _, item := range navTabs {
-								isSelected := (app.currentTab == item.tab)
-								btn := ui.Button(c, item.label).
+							for _, tab := range app.visibleTabs() {
+								isSelected := (app.currentTab == tab)
+								btn := ui.Button(c, tabLabels[tab]).
 									FontSize(14).
 									Padding(7, 22).
 									Radius(999)
@@ -231,10 +228,12 @@ func (app *AppState) view(c *ui.Context) {
 										TextColor(ui.Hex("#94A3B8"))
 								}
 
-								targetTab := item.tab
+								targetTab := tab
 								if btn.Clicked() {
 									app.currentTab = targetTab
 									app.confirmUninstall = false
+									app.fmActionOpen = false
+									app.fmConfirmDelete = false
 									app.closeQRPush()
 									app.fmCloseReceive()
 									mygo.Haptics.Selection()
@@ -246,32 +245,36 @@ func (app *AppState) view(c *ui.Context) {
 
 					ui.Spacer(c)
 
-					// 右侧极简状态呼吸灯胶囊
-					dotColor := ui.Hex("#64748B")
-					dotGlow := ui.RGBA(0, 0, 0, 0)
-					statusText := "加速未开启"
-					textColor := ui.Hex("#94A3B8")
-					if app.clashActive {
-						dotColor = ui.Hex("#34D399")
-						dotGlow = ui.RGBA(52, 211, 153, 0.65)
-						statusText = "加速运行中"
-						textColor = ui.Hex("#E2E8F0")
+					// 右侧极简状态呼吸灯胶囊（仅在显示网络加速界面时呈现）
+					if app.showClashTab {
+						dotColor := ui.Hex("#64748B")
+						dotGlow := ui.RGBA(0, 0, 0, 0)
+						statusText := "加速未开启"
+						textColor := ui.Hex("#94A3B8")
+						if app.clashActive {
+							dotColor = ui.Hex("#34D399")
+							dotGlow = ui.RGBA(52, 211, 153, 0.65)
+							statusText = "加速运行中"
+							textColor = ui.Hex("#E2E8F0")
+						}
+						ui.Row(c).
+							AlignItems(ui.Center).
+							Gap(8).
+							Padding(7, 15).
+							Radius(999).
+							Background(ui.RGBA(255, 255, 255, 0.05)).
+							Border(1, ui.RGBA(255, 255, 255, 0.09)).
+							Children(func() {
+								ui.Box(c).
+									Size(8, 8).
+									Radius(4).
+									Background(dotColor).
+									Shadow(0, 0, 10, 0, dotGlow)
+								ui.Text(c, statusText).FontSize(13).TextColor(textColor)
+							})
+					} else {
+						ui.Box(c).Width(116)
 					}
-					ui.Row(c).
-						AlignItems(ui.Center).
-						Gap(8).
-						Padding(7, 15).
-						Radius(999).
-						Background(ui.RGBA(255, 255, 255, 0.05)).
-						Border(1, ui.RGBA(255, 255, 255, 0.09)).
-						Children(func() {
-							ui.Box(c).
-								Size(8, 8).
-								Radius(4).
-								Background(dotColor).
-								Shadow(0, 0, 10, 0, dotGlow)
-							ui.Text(c, statusText).FontSize(13).TextColor(textColor)
-						})
 				})
 
 			// 2. 主舞台区域
@@ -880,7 +883,48 @@ func (app *AppState) viewSettings(c *ui.Context) {
 						app.settingsFocus = 1
 						app.triggerSettingsUninstall()
 					}
+
+					// Row 2: 版本号（连点 13 次解锁开发者选项）
+					if renderListRow(c, "版本号", "DeckHero 当前应用版本", app.settingsFocus == 2, func() {
+						ui.Box(c).
+							Background(ui.RGBA(255, 255, 255, 0.07)).
+							Border(1, ui.RGBA(255, 255, 255, 0.10)).
+							Radius(999).
+							Padding(5, 14).
+							Children(func() {
+								ui.Text(c, AppVersion).FontSize(12).Bold().TextColor(ui.Hex("#CBD5E1"))
+							})
+					}) {
+						app.settingsFocus = 2
+						app.confirmUninstall = false
+						app.triggerSettingsVersionTap()
+					}
 				})
+
+			// 开发者选项子列表（连点版本号 13 次后解锁，通过 mygo/plugins/preferences 持久化）
+			if app.devMode {
+				ui.Column(c).
+					WidthPercent(100).
+					Radius(18).
+					Background(ui.RGBA(22, 29, 43, 0.84)).
+					Border(1, ui.RGBA(56, 189, 248, 0.22)).
+					Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.42)).
+					Padding(12, 10).
+					Gap(8).
+					Children(func() {
+						ui.Row(c).Padding(2, 10).Children(func() {
+							ui.Text(c, "开发者选项").FontSize(12).Bold().TextColor(ui.Hex("#38BDF8"))
+						})
+
+						if renderListRow(c, "显示网络加速界面", "在顶部导航栏显示网络加速入口（关闭仅隐藏界面，不影响后台服务）", app.settingsFocus == 3, func() {
+							renderToggleSwitch(c, app.showClashTab)
+						}) {
+							app.settingsFocus = 3
+							app.confirmUninstall = false
+							app.triggerSettingsToggleClashTab()
+						}
+					})
+			}
 		})
 	})
 }
