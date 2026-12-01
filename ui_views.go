@@ -830,7 +830,9 @@ func (app *AppState) viewSettings(c *ui.Context) {
 					})
 			}
 
+			// 主设置卡片：常规与关于
 			ui.Column(c).
+				WidthPercent(100).
 				Radius(18).
 				Background(ui.RGBA(22, 29, 43, 0.84)).
 				Border(1, ui.RGBA(255, 255, 255, 0.10)).
@@ -858,34 +860,8 @@ func (app *AppState) viewSettings(c *ui.Context) {
 						c.Toast(app.statusMsg)
 					}
 
-					// Row 1: 卸载 DeckHero（带二次确认）
-					unTitle := "卸载 DeckHero"
-					unSub := "彻底移除程序本体、内核、全部配置（~/.config/deckhero）及系统服务"
-					unPill := "卸载"
-					unBg := ui.RGBA(239, 68, 68, 0.16)
-					unFg := ui.Hex("#FCA5A5")
-					if app.confirmUninstall {
-						unTitle = "再次确认：彻底卸载 DeckHero？"
-						unSub = "按 A 或再次点击将立刻删除全部文件并退出，按 B 取消"
-						unPill = "确认卸载"
-						unBg = ui.Hex("#DC2626")
-						unFg = ui.Hex("#FFFFFF")
-					}
-					if renderListRow(c, unTitle, unSub, app.settingsFocus == 1, func() {
-						ui.Box(c).
-							Background(unBg).
-							Radius(999).
-							Padding(5, 14).
-							Children(func() {
-								ui.Text(c, unPill).FontSize(12).Bold().TextColor(unFg)
-							})
-					}) {
-						app.settingsFocus = 1
-						app.triggerSettingsUninstall()
-					}
-
-					// Row 2: 版本号（连点 13 次解锁开发者选项）
-					if renderListRow(c, "版本号", "DeckHero 当前应用版本", app.settingsFocus == 2, func() {
+					// Row 1: 版本号（连点 13 次解锁开发者选项）
+					if renderListRow(c, "版本号", "DeckHero 当前应用版本", app.settingsFocus == 1, func() {
 						ui.Box(c).
 							Background(ui.RGBA(255, 255, 255, 0.07)).
 							Border(1, ui.RGBA(255, 255, 255, 0.10)).
@@ -895,7 +871,7 @@ func (app *AppState) viewSettings(c *ui.Context) {
 								ui.Text(c, AppVersion).FontSize(12).Bold().TextColor(ui.Hex("#CBD5E1"))
 							})
 					}) {
-						app.settingsFocus = 2
+						app.settingsFocus = 1
 						app.confirmUninstall = false
 						app.triggerSettingsVersionTap()
 					}
@@ -916,15 +892,56 @@ func (app *AppState) viewSettings(c *ui.Context) {
 							ui.Text(c, "开发者选项").FontSize(12).Bold().TextColor(ui.Hex("#38BDF8"))
 						})
 
-						if renderListRow(c, "显示网络加速界面", "在顶部导航栏显示网络加速入口（关闭仅隐藏界面，不影响后台服务）", app.settingsFocus == 3, func() {
+						if renderListRow(c, "显示网络加速界面", "在顶部导航栏显示网络加速入口（关闭仅隐藏界面，不影响后台服务）", app.settingsFocus == 2, func() {
 							renderToggleSwitch(c, app.showClashTab)
 						}) {
-							app.settingsFocus = 3
+							app.settingsFocus = 2
 							app.confirmUninstall = false
 							app.triggerSettingsToggleClashTab()
 						}
 					})
 			}
+
+			// 危险区（始终位于最底部）
+			uninstallIdx := app.uninstallFocusIdx()
+			ui.Column(c).
+				WidthPercent(100).
+				Radius(18).
+				Background(ui.RGBA(28, 22, 28, 0.84)).
+				Border(1, ui.RGBA(239, 68, 68, 0.28)).
+				Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.42)).
+				Padding(12, 10).
+				Gap(8).
+				Children(func() {
+					ui.Row(c).Padding(2, 10).Children(func() {
+						ui.Text(c, "危险区").FontSize(12).Bold().TextColor(ui.Hex("#F87171"))
+					})
+
+					unTitle := "卸载 DeckHero"
+					unSub := "彻底移除程序本体、内核、全部配置（~/.config/deckhero）及系统服务"
+					unPill := "卸载"
+					unBg := ui.RGBA(239, 68, 68, 0.16)
+					unFg := ui.Hex("#FCA5A5")
+					if app.confirmUninstall {
+						unTitle = "再次确认：彻底卸载 DeckHero？"
+						unSub = "按 A 或再次点击将立刻删除全部文件并退出，按 B 取消"
+						unPill = "确认卸载"
+						unBg = ui.Hex("#DC2626")
+						unFg = ui.Hex("#FFFFFF")
+					}
+					if renderListRow(c, unTitle, unSub, app.settingsFocus == uninstallIdx, func() {
+						ui.Box(c).
+							Background(unBg).
+							Radius(999).
+							Padding(5, 14).
+							Children(func() {
+								ui.Text(c, unPill).FontSize(12).Bold().TextColor(unFg)
+							})
+					}) {
+						app.settingsFocus = uninstallIdx
+						app.triggerSettingsUninstall()
+					}
+				})
 		})
 	})
 }

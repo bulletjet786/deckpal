@@ -513,11 +513,15 @@ func (app *AppState) triggerSettingsToggleClashTab() {
 	mygo.Haptics.Selection()
 }
 
-func (app *AppState) settingsMaxFocus() int {
+func (app *AppState) uninstallFocusIdx() int {
 	if app.devMode {
 		return 3
 	}
 	return 2
+}
+
+func (app *AppState) settingsMaxFocus() int {
+	return app.uninstallFocusIdx()
 }
 
 func (app *AppState) startGamepadPoller() {
@@ -683,12 +687,16 @@ func (app *AppState) startGamepadPoller() {
 							case 0:
 								app.triggerSettingsAddToSteam()
 							case 1:
-								app.triggerSettingsUninstall()
-							case 2:
 								app.triggerSettingsVersionTap()
-							case 3:
+							case 2:
 								if app.devMode {
 									app.triggerSettingsToggleClashTab()
+								} else {
+									app.triggerSettingsUninstall()
+								}
+							case 3:
+								if app.devMode {
+									app.triggerSettingsUninstall()
 								}
 							}
 						}
