@@ -11,14 +11,21 @@ DeckHero 基于 `mygo` 原生内置的 Sparkle 级自动更新引擎，具备以
 3. **用户目录免 root 热替换**：
    - DeckHero 安装于用户可写目录 `~/.local/share/deckhero/`，`mygo.Updater` 可原地替换自身并调用 `mygo.App.Relaunch()` 重启生效，且不破坏已配置的系统级 `deckhero-clash.service` 与 Polkit 规则。
 
-## 2. 国内低成本 / 免费分发源选型
+## 2. 已就绪的分发源（Cloudflare R2）
+
+- **Bucket**：`deckhero`（区域 `APAC`，`Standard`）
+- **自定义域名**：`https://deckhero.gamedev.tools`（已绑 Cloudflare CDN + 自动 HTTPS）
+- **目录规范**：
+  - `https://deckhero.gamedev.tools/releases/latest.json`（更新清单，短缓存 `max-age=300`）
+  - `https://deckhero.gamedev.tools/releases/latest/deckhero-linux`（最新稳定版直链，供 `DeckHeroInstaller.desktop` 使用）
+  - `https://deckhero.gamedev.tools/releases/v0.1.0/deckhero-linux`（按版本号归档，永久缓存 `max-age=31536000, immutable`）
 
 | 方案 | 是否需 ICP 备案 | 免费额度 | 国内直连 | 备注 |
 | :--- | :---: | :--- | :---: | :--- |
-| **Cloudflare R2 + 自定义域名（首选）** | **免备案** | 10 GB 存储 + **无限免费流出流量** + 1000 万次读取/月 | ✅ 免 VPN 直连（1~5 MB/s） | 必须绑自定义域名，**不可用 `*.r2.dev`**；原生支持 `mygo build -upload` |
+| **Cloudflare R2 + 自定义域名（已启用）** | **免备案** | 10 GB 存储 + **无限免费流出流量** + 1000 万次读取/月 | ✅ 免 VPN 直连（1~5 MB/s） | 已绑定 `deckhero.gamedev.tools`；原生支持 `mygo build -upload` |
 | **多吉云 / 又拍云联盟** | 需已备案域名 | 15~20 GB/月国内 HTTPS CDN 流量 | ✅ 国内全网满速 | 配合 ~1.5 MB 增量补丁，每月可支撑 10,000+ 次更新 |
 | **七牛云** | 需已备案域名 | 10 GB 存储 + 10 GB HTTP 流量 | ✅ | 注意测试域名 30 天失效，且 HTTPS 流量通常另计费 |
 
 ## 3. 未来接入计划
-1. 新增 `mygo.json` 配置版本号、`updates.publicKey`、`updates.url` 及 `updates.s3`（Cloudflare R2）；
+1. 新增 `mygo.json` 配置版本号、`updates.publicKey`、`updates.url`（`https://deckhero.gamedev.tools/releases/latest.json`）及 `updates.s3`（Cloudflare R2 `deckhero` 桶）；
 2. 在「设置」页增加整行列表项「检查更新」，调用 `mygo.Updater.Check(ctx)` 与 `up.Install(ctx, progress)` 展示实时进度并支持一键重启更新。
