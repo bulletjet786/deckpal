@@ -9,6 +9,7 @@ import (
 
 	"deckhero/pkg/clash"
 	"deckhero/pkg/files"
+	"deckhero/pkg/sites"
 	"deckhero/pkg/steam"
 
 	"github.com/egoist/mygo"
@@ -23,11 +24,14 @@ type Tab int
 
 const (
 	TabRoulette Tab = iota
+	TabSites
 	TabClash
 	TabFiles
 	TabSettings
 	TabCount
 )
+
+const siteGridCols = 3
 
 type AppState struct {
 	win        *mygo.Window
@@ -83,6 +87,10 @@ type AppState struct {
 	fmRecvDir       string
 	fmRecvOpen      bool
 	fmRecvRecent    []string
+
+	// Sites Navigation Module
+	sites     []sites.Site
+	siteFocus int
 }
 
 func newAppState() *AppState {
@@ -93,6 +101,7 @@ func newAppState() *AppState {
 		clashConfigured: clash.IsSystemServiceConfigured(),
 		isDesktopMode:   clash.IsDesktopMode(),
 		hasUserPassword: clash.HasUserPassword(),
+		sites:           sites.DefaultSites(),
 	}
 
 	// 从 mygo/plugins/preferences 加载持久化设置（默认关闭开发者选项与网络加速界面）
@@ -121,9 +130,9 @@ func newAppState() *AppState {
 
 func (app *AppState) visibleTabs() []Tab {
 	if app.showClashTab {
-		return []Tab{TabRoulette, TabClash, TabFiles, TabSettings}
+		return []Tab{TabRoulette, TabSites, TabClash, TabFiles, TabSettings}
 	}
-	return []Tab{TabRoulette, TabFiles, TabSettings}
+	return []Tab{TabRoulette, TabSites, TabFiles, TabSettings}
 }
 
 func (app *AppState) switchTabByOffset(offset int) {
@@ -255,6 +264,18 @@ func (app *AppState) launch() {
 		app.statusMsg = fmt.Sprintf("启动失败: %v", err)
 	} else {
 		app.statusMsg = fmt.Sprintf("🚀 已向 Steam 发送启动指令《%s》！", app.selected.Name)
+	}
+}
+
+func (app *AppState) openSite(idx int) {
+	if idx < 0 || idx >= len(app.sites) {
+		return
+	}
+	site := app.sites[idx]
+	if err := sites.OpenInSteamBrowser(site.URL); err != nil {
+		app.statusMsg = fmt.Sprintf("打开「%s」失败: %v", site.Name, err)
+	} else {
+		app.statusMsg = fmt.Sprintf("已通过 Steam 内置浏览器打开「%s」", site.Name)
 	}
 }
 
@@ -645,6 +666,8 @@ func (app *AppState) startGamepadPoller() {
 						switch app.currentTab {
 						case TabRoulette:
 							app.roll()
+						case TabSites:
+							app.openSite(app.siteFocus)
 						case TabClash:
 							if app.qrOpen {
 								return
@@ -729,6 +752,22 @@ func (app *AppState) startGamepadPoller() {
 									app.navigateGame(-1)
 								} else if goRight {
 									app.navigateGame(1)
+								}
+							}
+						case TabSites:
+							if len(app.sites) > 0 {
+								prev := app.siteFocus
+								if goLeft && app.siteFocus > 0 {
+									app.siteFocus--
+								} else if goRight && app.siteFocus < len(app.sites)-1 {
+									app.siteFocus++
+								} else if goUp && app.siteFocus >= siteGridCols {
+									app.siteFocus -= siteGridCols
+								} else if goDown && app.siteFocus+siteGridCols < len(app.sites) {
+									app.siteFocus += siteGridCols
+								}
+								if app.siteFocus != prev {
+									mygo.Haptics.Selection()
 								}
 							}
 						case TabClash:

@@ -201,6 +201,7 @@ func (app *AppState) view(c *ui.Context) {
 
 							tabLabels := map[Tab]string{
 								TabRoulette: "游戏抽选",
+								TabSites:    "网站导航",
 								TabClash:    "网络加速",
 								TabFiles:    "文件管理",
 								TabSettings: "设置",
@@ -282,6 +283,8 @@ func (app *AppState) view(c *ui.Context) {
 				switch app.currentTab {
 				case TabRoulette:
 					app.viewRoulette(c)
+				case TabSites:
+					app.viewSites(c)
 				case TabClash:
 					app.viewClash(c)
 				case TabFiles:
@@ -312,6 +315,9 @@ func (app *AppState) view(c *ui.Context) {
 						renderKeyHint(c, "A", "随机抽选")
 						renderKeyHint(c, "Y", "启动游戏")
 						renderKeyHint(c, "◀ ▶", "切换游戏")
+					case TabSites:
+						renderKeyHint(c, "◀ ▶ ▲ ▼", "选择网站")
+						renderKeyHint(c, "A", "Steam 浏览器打开")
 					case TabClash:
 						if app.qrOpen {
 							renderKeyHint(c, "B", "返回网络加速")
@@ -1357,6 +1363,115 @@ func (app *AppState) viewFilesReceive(c *ui.Context) {
 							})
 					}
 				})
+		})
+	})
+}
+
+// 网站导航主舞台：3 列大卡片网格，点击或按 A 通过 Steam 内置浏览器 (steam://openurl/) 打开
+func (app *AppState) viewSites(c *ui.Context) {
+	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(14, 0).Children(func() {
+		ui.Column(c).Width(970).Gap(20).Children(func() {
+			// 顶部极简标题栏
+			ui.Row(c).WidthPercent(100).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Gap(4).Children(func() {
+					ui.Text(c, "网站导航").FontSize(22).Bold().TextColor(ui.Hex("#F8FAFC"))
+					ui.Text(c, "精选常用站点，点击后直接通过 Steam 内置浏览器打开").
+						FontSize(13).TextColor(ui.Hex("#94A3B8"))
+				})
+				ui.Spacer(c)
+				ui.Box(c).
+					Background(ui.RGBA(255, 255, 255, 0.06)).
+					Border(1, ui.RGBA(255, 255, 255, 0.10)).
+					Radius(999).
+					Padding(5, 14).
+					Children(func() {
+						ui.Text(c, fmt.Sprintf("共 %d 个站点", len(app.sites))).
+							FontSize(12).Bold().TextColor(ui.Hex("#CBD5E1"))
+					})
+			})
+
+			// 3 列毛玻璃卡片网格
+			for rowStart := 0; rowStart < len(app.sites); rowStart += siteGridCols {
+				rowEnd := rowStart + siteGridCols
+				if rowEnd > len(app.sites) {
+					rowEnd = len(app.sites)
+				}
+				ui.Row(c).WidthPercent(100).Gap(20).Children(func() {
+					for idx := rowStart; idx < rowEnd; idx++ {
+						i := idx
+						site := app.sites[i]
+						focused := (app.siteFocus == i)
+
+						accent := ui.Hex("#38BDF8")
+						if site.AccentColor != "" {
+							accent = ui.Hex(site.AccentColor)
+						}
+
+						card := ui.ButtonBase(c).
+							Size(310, 168).
+							Padding(18, 20).
+							Radius(18)
+
+						if focused {
+							card.Background(ui.RGBA(28, 37, 56, 0.92)).
+								Border(1.5, ui.RGBA(224, 242, 254, 0.88)).
+								Shadow(0, 12, 32, 0, ui.RGBA(147, 197, 253, 0.28))
+						} else {
+							card.Background(ui.RGBA(22, 29, 43, 0.80)).
+								Border(1, ui.RGBA(255, 255, 255, 0.10)).
+								Shadow(0, 10, 26, 0, ui.RGBA(0, 0, 0, 0.35))
+						}
+
+						card.Children(func() {
+							ui.Column(c).Fill().Gap(10).Children(func() {
+								// 顶行：品牌徽章 + Steam 浏览器角标
+								ui.Row(c).WidthPercent(100).AlignItems(ui.Center).Children(func() {
+									badgeText := site.Badge
+									if badgeText == "" {
+										badgeText = "WEB"
+									}
+									ui.Box(c).
+										Background(accent).
+										Radius(10).
+										Padding(5, 12).
+										Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.30)).
+										Children(func() {
+											ui.Text(c, badgeText).FontSize(13).Bold().TextColor(ui.Hex("#FFFFFF"))
+										})
+									ui.Spacer(c)
+									ui.Text(c, "Steam 浏览器 ↗").FontSize(11).TextColor(ui.Hex("#94A3B8"))
+								})
+
+								// 中部：站点名称与简介
+								ui.Column(c).Gap(4).Children(func() {
+									ui.Text(c, site.Name).FontSize(20).Bold().TextColor(ui.Hex("#F8FAFC"))
+									ui.Text(c, site.Subtitle).FontSize(12).TextColor(ui.Hex("#94A3B8"))
+								})
+
+								ui.Spacer(c)
+
+								// 底部：域名与聚焦按键提示
+								ui.Row(c).WidthPercent(100).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, site.HostDisplay()).FontSize(12).TextColor(ui.Hex("#64748B"))
+									ui.Spacer(c)
+									if focused {
+										ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+											renderCircleKey(c, "A", true)
+											ui.Text(c, "打开").FontSize(12).Bold().TextColor(ui.Hex("#E2E8F0"))
+										})
+									}
+								})
+							})
+						})
+
+						if card.Clicked() {
+							app.siteFocus = i
+							mygo.Haptics.Selection()
+							app.openSite(i)
+						}
+					}
+				})
+			}
 		})
 	})
 }
