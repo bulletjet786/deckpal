@@ -335,7 +335,13 @@ func (app *AppState) view(c *ui.Context) {
 						} else {
 							renderKeyHint(c, "A", "打开/操作")
 							renderKeyHint(c, "B", "上级")
-							renderKeyHint(c, "X", "操作菜单")
+							if app.fmPanel == 0 {
+								if app.fmShortcutIdx >= 0 && app.fmShortcutIdx < len(app.fmShortcuts) && app.fmShortcuts[app.fmShortcutIdx].Pinned {
+									renderKeyHint(c, "X", "移除快捷位置")
+								}
+							} else {
+								renderKeyHint(c, "X", "操作菜单")
+							}
 							if app.fmClipPath != "" {
 								renderKeyHint(c, "Y", "粘贴")
 							}
@@ -824,7 +830,7 @@ func (app *AppState) viewClashQR(c *ui.Context) {
 func (app *AppState) viewSettings(c *ui.Context) {
 	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(4, 0).Children(func() {
 		ui.Column(c).Width(680).Gap(14).Children(func() {
-			if runtime.GOOS == "linux" && app.clashConfigured && !app.isDesktopMode {
+			if runtime.GOOS == "linux" && app.clashConfigured && !app.isDesktopMode && !app.helperAuthorized {
 				ui.Row(c).
 					Padding(12, 16).
 					Radius(12).
@@ -866,8 +872,42 @@ func (app *AppState) viewSettings(c *ui.Context) {
 						c.Toast(app.statusMsg)
 					}
 
-					// Row 1: 版本号（连点 13 次解锁开发者选项）
-					if renderListRow(c, "版本号", "DeckHero 当前应用版本", app.settingsFocus == 1, func() {
+					// Row 1: Root 权限助手（SUID Root，一次授权永久免密，升级验签自动继承）
+					helperSub := "仅需在桌面模式授权一次，后续高级功能与版本升级自动继承免密权限"
+					helperPill := "一键授权"
+					helperBg := ui.RGBA(56, 189, 248, 0.18)
+					helperFg := ui.Hex("#7DD3FC")
+					if app.helperBusy {
+						helperPill = "授权中..."
+						helperBg = ui.RGBA(255, 255, 255, 0.08)
+						helperFg = ui.Hex("#CBD5E1")
+					} else if app.helperAuthorized {
+						helperSub = "已持久化 SUID Root 权限，游戏模式免密执行且免疫 SteamOS OTA 升级"
+						helperPill = "已授权"
+						helperBg = ui.RGBA(16, 185, 129, 0.18)
+						helperFg = ui.Hex("#34D399")
+					} else if runtime.GOOS == "linux" && !app.isDesktopMode {
+						helperSub = "请切换到「桌面模式」点此完成一次授权，之后在游戏模式永久免密"
+						helperPill = "需桌面模式"
+						helperBg = ui.RGBA(245, 158, 11, 0.18)
+						helperFg = ui.Hex("#FCD34D")
+					}
+					if renderListRow(c, "Root 权限助手", helperSub, app.settingsFocus == 1, func() {
+						ui.Box(c).
+							Background(helperBg).
+							Radius(999).
+							Padding(5, 14).
+							Children(func() {
+								ui.Text(c, helperPill).FontSize(12).Bold().TextColor(helperFg)
+							})
+					}) {
+						app.settingsFocus = 1
+						app.confirmUninstall = false
+						app.triggerSettingsAuthorizeHelper()
+					}
+
+					// Row 2: 版本号（连点 13 次解锁开发者选项）
+					if renderListRow(c, "版本号", "DeckHero 当前应用版本", app.settingsFocus == 2, func() {
 						ui.Box(c).
 							Background(ui.RGBA(255, 255, 255, 0.07)).
 							Border(1, ui.RGBA(255, 255, 255, 0.10)).
@@ -877,7 +917,7 @@ func (app *AppState) viewSettings(c *ui.Context) {
 								ui.Text(c, AppVersion).FontSize(12).Bold().TextColor(ui.Hex("#CBD5E1"))
 							})
 					}) {
-						app.settingsFocus = 1
+						app.settingsFocus = 2
 						app.confirmUninstall = false
 						app.triggerSettingsVersionTap()
 					}
@@ -898,10 +938,10 @@ func (app *AppState) viewSettings(c *ui.Context) {
 							ui.Text(c, "开发者选项").FontSize(12).Bold().TextColor(ui.Hex("#38BDF8"))
 						})
 
-						if renderListRow(c, "显示网络加速界面", "在顶部导航栏显示网络加速入口（关闭仅隐藏界面，不影响后台服务）", app.settingsFocus == 2, func() {
+						if renderListRow(c, "显示网络加速界面", "在顶部导航栏显示网络加速入口（关闭仅隐藏界面，不影响后台服务）", app.settingsFocus == 3, func() {
 							renderToggleSwitch(c, app.showClashTab)
 						}) {
-							app.settingsFocus = 2
+							app.settingsFocus = 3
 							app.confirmUninstall = false
 							app.triggerSettingsToggleClashTab()
 						}
@@ -973,9 +1013,24 @@ func (app *AppState) viewFiles(c *ui.Context) {
 				Children(func() {
 					ui.Text(c, "快捷位置").FontSize(12).Bold().TextColor(ui.Hex("#64748B"))
 
-					for i, sc := range app.fmShortcuts {
+					const maxShortcutRows = 10
+					scTotal := len(app.fmShortcuts)
+					scStart := 0
+					if app.fmShortcutIdx >= maxShortcutRows {
+						scStart = app.fmShortcutIdx - maxShortcutRows + 1
+					}
+					scEnd := scStart + maxShortcutRows
+					if scEnd > scTotal {
+						scEnd = scTotal
+						scStart = scEnd - maxShortcutRows
+						if scStart < 0 {
+							scStart = 0
+						}
+					}
+
+					for i := scStart; i < scEnd; i++ {
 						idx := i
-						shortcut := sc
+						shortcut := app.fmShortcuts[idx]
 						isFocused := (app.fmPanel == 0 && app.fmShortcutIdx == idx && !app.fmActionOpen)
 						isActiveDir := (app.fmDir == filepath.Clean(shortcut.Path))
 
@@ -1010,6 +1065,11 @@ func (app *AppState) viewFiles(c *ui.Context) {
 							app.fmPanel = 1
 							app.fmOpenDir(shortcut.Path)
 						}
+					}
+
+					if scTotal > maxShortcutRows {
+						ui.Text(c, fmt.Sprintf("%d-%d / %d", scStart+1, scEnd, scTotal)).
+							FontSize(10).TextColor(ui.Hex("#64748B"))
 					}
 				})
 
@@ -1062,6 +1122,18 @@ func (app *AppState) viewFiles(c *ui.Context) {
 							if pasteBtn.Clicked() {
 								app.fmPaste()
 							}
+
+							clearClipBtn := ui.ButtonBase(c).
+								Padding(5, 9).
+								Radius(999).
+								Background(ui.RGBA(255, 255, 255, 0.08)).
+								Border(1, ui.RGBA(255, 255, 255, 0.14)).
+								Children(func() {
+									ui.Text(c, "×").FontSize(12).Bold().TextColor(ui.Hex("#CBD5E1"))
+								})
+							if clearClipBtn.Clicked() {
+								app.fmClearClipboard()
+							}
 						} else {
 							ui.Text(c, fmt.Sprintf("%d 项", len(app.fmEntries))).
 								FontSize(12).TextColor(ui.Hex("#64748B"))
@@ -1105,9 +1177,15 @@ func (app *AppState) viewFiles(c *ui.Context) {
 									label := action
 									bg := ui.RGBA(255, 255, 255, 0.08)
 									fg := ui.Hex("#F1F5F9")
-									if action == "解压" {
+									if action == "添加到游戏库" {
+										bg = ui.RGBA(56, 189, 248, 0.20)
+										fg = ui.Hex("#38BDF8")
+									} else if action == "解压" {
 										bg = ui.RGBA(16, 185, 129, 0.18)
 										fg = ui.Hex("#34D399")
+									} else if action == "固定到左侧" || action == "取消固定" {
+										bg = ui.RGBA(251, 191, 36, 0.16)
+										fg = ui.Hex("#FBBF24")
 									} else if action == "删除" {
 										if app.fmConfirmDelete && focused {
 											label = "确认删除!"
@@ -1218,6 +1296,10 @@ func (app *AppState) viewFiles(c *ui.Context) {
 								tagBg = ui.RGBA(56, 189, 248, 0.16)
 								tagFg = ui.Hex("#38BDF8")
 								rightText = "目录 ›"
+							} else if entry.IsExe {
+								tag = "EXE"
+								tagBg = ui.RGBA(139, 92, 246, 0.20)
+								tagFg = ui.Hex("#A78BFA")
 							} else if entry.IsArchive {
 								tag = "ZIP"
 								tagBg = ui.RGBA(16, 185, 129, 0.16)

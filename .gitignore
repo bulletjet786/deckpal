@@ -1,6 +1,6 @@
 # Binaries
-deckhero
-deckhero-*
+/deckhero
+/deckhero-*
 *.exe
 *.dmg
 
@@ -10,3 +10,6 @@ deckhero-*
 # Go test / cover
 *.out
 *.log
+
+# Local signing keys (NEVER commit)
+.keys/

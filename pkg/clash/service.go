@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"deckhero/pkg/helper"
 )
 
 const (
@@ -172,14 +174,17 @@ func GenerateAtomicUpdateKeep() string {
 	return PolkitRulePath + "\n"
 }
 
-// IsSystemServiceConfigured checks whether the one-time system service & OTA keep-list are in place.
-// Both /etc/systemd/system and /etc/atomic-update.conf.d are 755 world-readable, avoiding /etc/polkit-1/rules.d (750).
+// IsSystemServiceConfigured checks whether the system service is installed and controllable
+// either via the SUID deckhero-helper or via the legacy Polkit + OTA keep-list setup.
 func IsSystemServiceConfigured() bool {
 	if runtime.GOOS != "linux" {
 		return true
 	}
 	if _, err := os.Stat(SystemServicePath); err != nil {
 		return false
+	}
+	if helper.IsAuthorized() {
+		return true
 	}
 	if _, err := os.Stat(AtomicUpdateKeepPath); err != nil {
 		return false
@@ -224,8 +229,9 @@ func HasUserPassword() bool {
 	return true
 }
 
-// SetupSystemService performs the one-time privileged installation via a single pkexec prompt.
-// Strict write order: polkit rule -> atomic-update keep-list -> systemd unit -> daemon-reload.
+// SetupSystemService ensures deckhero-clash.service is installed.
+// Prefers the persistent SUID deckhero-helper (one-time Desktop Mode pkexec authorize if needed),
+// eliminating /etc/polkit-1 and /etc/atomic-update.conf.d maintenance across SteamOS OTA updates.
 func SetupSystemService() error {
 	if runtime.GOOS != "linux" {
 		return nil
@@ -244,39 +250,24 @@ func SetupSystemService() error {
 		return nil
 	}
 
-	if !IsDesktopMode() {
-		return fmt.Errorf("首次开启网络加速需先切换到桌面模式完成一次授权")
+	if !helper.IsAuthorized() {
+		if !IsDesktopMode() {
+			return fmt.Errorf("首次开启网络加速需先切换到桌面模式完成一次 Root 助手授权")
+		}
+		if !HasUserPassword() {
+			return fmt.Errorf("当前账户尚未设置密码，请先在桌面系统设置中设置密码后再授权")
+		}
+		if err := helper.Authorize(); err != nil {
+			return err
+		}
 	}
-	if !HasUserPassword() {
-		return fmt.Errorf("当前账户尚未设置密码，请先在桌面系统设置中设置密码后再授权")
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("获取用户主目录失败: %w", err)
 	}
-
-	script := fmt.Sprintf(`set -e
-mkdir -p /etc/polkit-1/rules.d /etc/atomic-update.conf.d /etc/systemd/system
-cat << 'EOF_POLKIT' > %s
-%sEOF_POLKIT
-chmod 644 %s
-
-cat << 'EOF_KEEP' > %s
-%sEOF_KEEP
-chmod 644 %s
-
-cat << 'EOF_UNIT' > %s
-%sEOF_UNIT
-chmod 644 %s
-
-systemctl daemon-reload
-`,
-		PolkitRulePath, GeneratePolkitRule(), PolkitRulePath,
-		AtomicUpdateKeepPath, GenerateAtomicUpdateKeep(), AtomicUpdateKeepPath,
-		SystemServicePath, GenerateServiceUnitContent(), SystemServicePath,
-	)
-
-	if _, err := exec.LookPath("pkexec"); err != nil {
-		return fmt.Errorf("未找到 pkexec 图形授权工具，请在桌面模式终端中完成安装")
-	}
-	if out, err := exec.Command("pkexec", "sh", "-c", script).CombinedOutput(); err != nil {
-		return fmt.Errorf("授权已取消或失败: %v (%s)", err, strings.TrimSpace(string(out)))
+	if _, err := helper.Run("clash-setup", home); err != nil {
+		return err
 	}
 	return nil
 }
@@ -285,6 +276,15 @@ systemctl daemon-reload
 func StartService() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
+	}
+	if helper.IsAuthorized() {
+		if _, err := os.Stat(SystemServicePath); err != nil {
+			if err := SetupSystemService(); err != nil {
+				return err
+			}
+		}
+		_, err := helper.Run("clash-start")
+		return err
 	}
 	if !IsSystemServiceConfigured() {
 		return fmt.Errorf("网络加速服务尚未完成首次授权")
@@ -300,6 +300,10 @@ func StopService() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
+	if helper.IsAuthorized() {
+		_, err := helper.Run("clash-stop")
+		return err
+	}
 	if out, err := exec.Command("systemctl", "stop", ServiceName).CombinedOutput(); err != nil {
 		return fmt.Errorf("停止服务失败: %v (%s)", err, strings.TrimSpace(string(out)))
 	}
@@ -310,6 +314,10 @@ func StopService() error {
 func RestartService() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
+	}
+	if helper.IsAuthorized() {
+		_, err := helper.Run("clash-restart")
+		return err
 	}
 	if out, err := exec.Command("systemctl", "restart", ServiceName).CombinedOutput(); err != nil {
 		return fmt.Errorf("重启服务失败: %v (%s)", err, strings.TrimSpace(string(out)))
@@ -322,6 +330,10 @@ func EnableService() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
+	if helper.IsAuthorized() {
+		_, err := helper.Run("clash-enable")
+		return err
+	}
 	if out, err := exec.Command("systemctl", "enable", ServiceName).CombinedOutput(); err != nil {
 		return fmt.Errorf("开启自启失败: %v (%s)", err, strings.TrimSpace(string(out)))
 	}
@@ -333,16 +345,25 @@ func DisableService() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
+	if helper.IsAuthorized() {
+		_, err := helper.Run("clash-disable")
+		return err
+	}
 	if out, err := exec.Command("systemctl", "disable", ServiceName).CombinedOutput(); err != nil {
 		return fmt.Errorf("取消自启失败: %v (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
-// UninstallSystemService removes the system-level systemd unit, polkit rule, and OTA keep-list via pkexec.
+// UninstallSystemService removes the system-level systemd unit and any legacy polkit/OTA files.
+// Uses deckhero-helper passwordlessly (even in Gaming Mode) when authorized; falls back to pkexec otherwise.
 func UninstallSystemService() error {
 	if runtime.GOOS != "linux" {
 		return nil
+	}
+	if helper.IsAuthorized() {
+		_, err := helper.Run("clash-uninstall")
+		return err
 	}
 	if !IsSystemServiceConfigured() {
 		return nil

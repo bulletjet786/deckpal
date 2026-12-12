@@ -9,6 +9,7 @@ import (
 
 	"deckhero/pkg/clash"
 	"deckhero/pkg/files"
+	"deckhero/pkg/helper"
 	"deckhero/pkg/sites"
 	"deckhero/pkg/steam"
 
@@ -53,12 +54,14 @@ type AppState struct {
 	clashEnabled     bool
 	clashConfigured  bool
 	clashBusy        bool
+	helperAuthorized bool
+	helperBusy       bool
 	isDesktopMode    bool
 	hasUserPassword  bool
 	clashVersion     string
 	subURL           string
 	clashFocus       int // 0=打开控制面板, 1=启停加速, 2=开机自启, 3=手机扫码导入
-	settingsFocus    int // 0=添加到 Steam, 1=卸载 DeckHero, 2=版本号, 3=开发者选项·显示网络加速
+	settingsFocus    int // 0=添加到 Steam, 1=Root 权限助手, 2=版本号, 3=开发者选项(或卸载), 4=卸载 DeckHero
 	confirmUninstall bool
 	devMode          bool
 	showClashTab     bool
@@ -69,24 +72,26 @@ type AppState struct {
 	qrOpen           bool
 
 	// File Manager Module
-	fmDir           string
-	fmEntries       []files.Entry
-	fmShortcuts     []files.Shortcut
-	fmPanel         int // 0=left shortcuts, 1=right file list
-	fmShortcutIdx   int
-	fmSelectedIdx   int
-	fmClipPath      string
-	fmClipOp        string // "", "copy", "move"
-	fmActionOpen    bool
-	fmActionIdx     int
-	fmConfirmDelete bool
-	fmBusy          bool
-	fmRecvServer    *files.ReceiveServer
-	fmRecvQR        *ui.Bitmap
-	fmRecvURL       string
-	fmRecvDir       string
-	fmRecvOpen      bool
-	fmRecvRecent    []string
+	fmDir             string
+	fmSteamRoot       string
+	fmEntries         []files.Entry
+	fmShortcuts       []files.Shortcut
+	fmPinnedShortcuts []files.Shortcut
+	fmPanel           int // 0=left shortcuts, 1=right file list
+	fmShortcutIdx     int
+	fmSelectedIdx     int
+	fmClipPath        string
+	fmClipOp          string // "", "copy", "move"
+	fmActionOpen      bool
+	fmActionIdx       int
+	fmConfirmDelete   bool
+	fmBusy            bool
+	fmRecvServer      *files.ReceiveServer
+	fmRecvQR          *ui.Bitmap
+	fmRecvURL         string
+	fmRecvDir         string
+	fmRecvOpen        bool
+	fmRecvRecent      []string
 
 	// Sites Navigation Module
 	sites     []sites.Site
@@ -108,8 +113,16 @@ func newAppState() *AppState {
 	preferences.Get("developer_mode", &app.devMode)
 	preferences.Get("show_clash_tab", &app.showClashTab)
 
-	// 在 Linux/SteamOS 上，静默完成免密自举初始化：写入桌面快捷方式；仅开启网络加速时按需解压内核/WebUI
+	// 在 Linux/SteamOS 上，静默完成免密自举初始化：同步 SUID Root 助手（已授权旧版会自动验签自升级）、写入桌面快捷方式；仅开启网络加速时按需解压内核/WebUI
 	if runtime.GOOS == "linux" {
+		if helper.HasEmbeddedHelper {
+			if err := helper.ExtractAndSync(); err != nil {
+				log.Printf("[helper] 同步 Root 助手警告: %v", err)
+			}
+		}
+		app.helperAuthorized = helper.IsAuthorized()
+		app.clashConfigured = clash.IsSystemServiceConfigured()
+
 		if app.showClashTab && clash.HasEmbeddedAssets {
 			if err := clash.ExtractAssets(); err != nil {
 				log.Printf("[clash] 资源提取警告: %v", err)
@@ -130,9 +143,9 @@ func newAppState() *AppState {
 
 func (app *AppState) visibleTabs() []Tab {
 	if app.showClashTab {
-		return []Tab{TabRoulette, TabSites, TabClash, TabFiles, TabSettings}
+		return []Tab{TabRoulette, TabFiles, TabSites, TabClash, TabSettings}
 	}
-	return []Tab{TabRoulette, TabSites, TabFiles, TabSettings}
+	return []Tab{TabRoulette, TabFiles, TabSites, TabSettings}
 }
 
 func (app *AppState) switchTabByOffset(offset int) {
@@ -281,6 +294,7 @@ func (app *AppState) openSite(idx int) {
 
 func (app *AppState) refreshClashStatus() {
 	go func() {
+		helperAuth := helper.IsAuthorized()
 		configured := clash.IsSystemServiceConfigured()
 		desktop := clash.IsDesktopMode()
 		hasPwd := clash.HasUserPassword()
@@ -301,6 +315,7 @@ func (app *AppState) refreshClashStatus() {
 
 		if app.win != nil {
 			app.win.Update(func() {
+				app.helperAuthorized = helperAuth
 				app.clashConfigured = configured
 				app.isDesktopMode = desktop
 				app.hasUserPassword = hasPwd
@@ -450,13 +465,56 @@ func (app *AppState) triggerSettingsAddToSteam() {
 	}
 }
 
+func (app *AppState) triggerSettingsAuthorizeHelper() {
+	if runtime.GOOS != "linux" {
+		app.statusMsg = "macOS 预览模式：Root 权限助手仅在 SteamOS 上可用"
+		return
+	}
+	if app.helperAuthorized {
+		app.statusMsg = "Root 权限助手已授权（SUID Root），游戏模式免密执行且 OTA 不失效"
+		return
+	}
+	if app.helperBusy {
+		return
+	}
+	if !app.isDesktopMode {
+		app.statusMsg = "首次授权 Root 权限助手请先切换到桌面模式，授权一次后游戏模式永久免密"
+		return
+	}
+	if !app.hasUserPassword {
+		app.statusMsg = "当前账户尚未设置密码，请先在桌面系统设置中设置密码后再授权"
+		return
+	}
+	app.helperBusy = true
+	app.statusMsg = "正在授权 Root 权限助手，请在弹窗中输入密码..."
+
+	go func() {
+		err := helper.Authorize()
+		auth := helper.IsAuthorized()
+		configured := clash.IsSystemServiceConfigured()
+		if app.win != nil {
+			app.win.Update(func() {
+				app.helperBusy = false
+				app.helperAuthorized = auth
+				app.clashConfigured = configured
+				if err != nil {
+					app.statusMsg = fmt.Sprintf("授权失败: %v", err)
+				} else {
+					app.statusMsg = "Root 权限助手授权成功！后续游戏模式与版本升级均自动免密继承"
+					mygo.Haptics.Success()
+				}
+			})
+		}
+	}()
+}
+
 func (app *AppState) triggerSettingsUninstall() {
 	if runtime.GOOS != "linux" {
 		app.confirmUninstall = false
 		app.statusMsg = "macOS 预览模式：卸载功能仅在 SteamOS 上可用"
 		return
 	}
-	if app.clashConfigured && !app.isDesktopMode {
+	if app.clashConfigured && !app.isDesktopMode && !app.helperAuthorized {
 		app.confirmUninstall = false
 		app.statusMsg = "已启用网络加速服务，请先切换到桌面模式再点击卸载"
 		return
@@ -536,9 +594,9 @@ func (app *AppState) triggerSettingsToggleClashTab() {
 
 func (app *AppState) uninstallFocusIdx() int {
 	if app.devMode {
-		return 3
+		return 4
 	}
-	return 2
+	return 3
 }
 
 func (app *AppState) settingsMaxFocus() int {
@@ -552,12 +610,17 @@ func (app *AppState) startGamepadPoller() {
 
 		var lastState gamepad.State
 		var lastStickDir int // 0=center, 1=left, 2=right, 3=up, 4=down
+		var repeatDir int    // 0=none, 3=up, 4=down
+		var nextRepeat time.Time
+		const repeatInitialDelay = 320 * time.Millisecond
+		const repeatInterval = 70 * time.Millisecond
 
 		for range ticker.C {
 			pads := gamepad.Pads()
 			if len(pads) == 0 {
 				lastState = gamepad.State{}
 				lastStickDir = 0
+				repeatDir = 0
 				continue
 			}
 
@@ -582,6 +645,29 @@ func (app *AppState) startGamepadPoller() {
 			goUp := s.JustPressed(lastState, gamepad.Up) || (stickDir == 3 && lastStickDir != 3)
 			goDown := s.JustPressed(lastState, gamepad.Down) || (stickDir == 4 && lastStickDir != 4)
 			lastStickDir = stickDir
+
+			// 长按上下方向键或左摇杆自动连发（首次延迟 320ms，随后每 70ms 触发一次）
+			heldUp := s.Pressed(gamepad.Up) || stickDir == 3
+			heldDown := s.Pressed(gamepad.Down) || stickDir == 4
+			curVertDir := 0
+			if heldUp && !heldDown {
+				curVertDir = 3
+			} else if heldDown && !heldUp {
+				curVertDir = 4
+			}
+			if curVertDir == 0 {
+				repeatDir = 0
+			} else if curVertDir != repeatDir {
+				repeatDir = curVertDir
+				nextRepeat = time.Now().Add(repeatInitialDelay)
+			} else if !time.Now().Before(nextRepeat) {
+				if curVertDir == 3 {
+					goUp = true
+				} else {
+					goDown = true
+				}
+				nextRepeat = time.Now().Add(repeatInterval)
+			}
 
 			// L1 / LB: 上一个可见 Tab
 			if s.JustPressed(lastState, gamepad.LeftShoulder) {
@@ -644,13 +730,15 @@ func (app *AppState) startGamepadPoller() {
 				}
 			}
 
-			// X 键 (West): 文件管理页呼出当前项操作栏
+			// X 键 (West): 文件管理页呼出当前项操作栏，或在左侧自定义快捷位置上移除
 			if s.JustPressed(lastState, gamepad.West) {
 				if app.currentTab == TabFiles && !app.fmRecvOpen && app.win != nil {
 					app.win.Update(func() {
 						if app.fmActionOpen {
 							app.fmActionOpen = false
 							app.fmConfirmDelete = false
+						} else if app.fmPanel == 0 {
+							app.fmRemoveFocusedShortcut()
 						} else if app.fmPanel == 1 {
 							app.fmOpenActionMenu()
 						}
@@ -710,14 +798,16 @@ func (app *AppState) startGamepadPoller() {
 							case 0:
 								app.triggerSettingsAddToSteam()
 							case 1:
-								app.triggerSettingsVersionTap()
+								app.triggerSettingsAuthorizeHelper()
 							case 2:
+								app.triggerSettingsVersionTap()
+							case 3:
 								if app.devMode {
 									app.triggerSettingsToggleClashTab()
 								} else {
 									app.triggerSettingsUninstall()
 								}
-							case 3:
+							case 4:
 								if app.devMode {
 									app.triggerSettingsUninstall()
 								}
@@ -877,6 +967,13 @@ func main() {
 				log.Fatalf("[DeckHero] Extract failed: %v", err)
 			}
 			log.Println("[DeckHero] Assets extracted successfully!")
+			return
+		case "--authorize-helper":
+			log.Println("[DeckHero] Authorizing SUID root helper...")
+			if err := helper.Authorize(); err != nil {
+				log.Fatalf("[DeckHero] Helper authorization failed: %v", err)
+			}
+			log.Println("[DeckHero] SUID root helper authorized successfully!")
 			return
 		case "--setup-service":
 			log.Println("[DeckHero] Setting up system clash service & polkit rule...")
