@@ -23,12 +23,19 @@ type Entry struct {
 	Size      int64
 	ModTime   time.Time
 	IsArchive bool
+	IsExe     bool
 }
 
 // Shortcut represents a quick-access sidebar location.
 type Shortcut struct {
-	Label string
-	Path  string
+	Label  string `json:"label"`
+	Path   string `json:"path"`
+	Pinned bool   `json:"pinned,omitempty"`
+}
+
+// IsExe reports whether the filename is a Windows executable (.exe).
+func IsExe(name string) bool {
+	return strings.HasSuffix(strings.ToLower(name), ".exe")
 }
 
 // IsArchive reports whether the filename has a supported archive extension.
@@ -133,6 +140,7 @@ func ListDir(dir string) ([]Entry, error) {
 			Size:      info.Size(),
 			ModTime:   info.ModTime(),
 			IsArchive: !isDir && IsArchive(name),
+			IsExe:     !isDir && IsExe(name),
 		})
 	}
 

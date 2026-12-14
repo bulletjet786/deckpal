@@ -9,12 +9,17 @@ import (
 	"deckhero/pkg/steam"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/preferences"
 	"github.com/egoist/mygo/ui"
 )
 
+const fmPinnedPrefKey = "fm_pinned_shortcuts"
+
 func (app *AppState) initFileManager() {
 	steamRoot, _ := steam.FindSteamRoot()
-	app.fmShortcuts = files.GetQuickShortcuts(steamRoot)
+	app.fmSteamRoot = steamRoot
+	preferences.Get(fmPinnedPrefKey, &app.fmPinnedShortcuts)
+	app.fmRebuildShortcuts()
 	app.fmPanel = 1
 
 	home, err := os.UserHomeDir()
@@ -22,6 +27,126 @@ func (app *AppState) initFileManager() {
 		home = "/"
 	}
 	app.fmOpenDir(home)
+}
+
+func (app *AppState) fmRebuildShortcuts() {
+	base := files.GetQuickShortcuts(app.fmSteamRoot)
+	seen := make(map[string]bool, len(base))
+	list := make([]files.Shortcut, 0, len(base)+len(app.fmPinnedShortcuts))
+	for _, sc := range base {
+		clean := filepath.Clean(sc.Path)
+		sc.Path = clean
+		sc.Pinned = false
+		seen[clean] = true
+		list = append(list, sc)
+	}
+	for _, sc := range app.fmPinnedShortcuts {
+		clean := filepath.Clean(sc.Path)
+		if clean == "" || seen[clean] {
+			continue
+		}
+		label := sc.Label
+		if label == "" {
+			label = filepath.Base(clean)
+			if label == "" || label == "." || label == "/" {
+				label = clean
+			}
+		}
+		seen[clean] = true
+		list = append(list, files.Shortcut{
+			Label:  label,
+			Path:   clean,
+			Pinned: true,
+		})
+	}
+	app.fmShortcuts = list
+	if len(app.fmShortcuts) == 0 {
+		app.fmShortcutIdx = 0
+	} else if app.fmShortcutIdx >= len(app.fmShortcuts) {
+		app.fmShortcutIdx = len(app.fmShortcuts) - 1
+	}
+}
+
+func (app *AppState) fmIsBuiltInShortcut(dir string) bool {
+	clean := filepath.Clean(dir)
+	for _, sc := range app.fmShortcuts {
+		if !sc.Pinned && filepath.Clean(sc.Path) == clean {
+			return true
+		}
+	}
+	return false
+}
+
+func (app *AppState) fmIsPinned(dir string) bool {
+	clean := filepath.Clean(dir)
+	for _, sc := range app.fmPinnedShortcuts {
+		if filepath.Clean(sc.Path) == clean {
+			return true
+		}
+	}
+	return false
+}
+
+func (app *AppState) fmTogglePinDir(dir string) {
+	clean := filepath.Clean(dir)
+	if clean == "" {
+		return
+	}
+	if app.fmIsBuiltInShortcut(clean) {
+		app.statusMsg = "该目录已在默认快捷位置中"
+		mygo.Haptics.Light()
+		return
+	}
+
+	// 已固定则取消固定
+	for i, sc := range app.fmPinnedShortcuts {
+		if filepath.Clean(sc.Path) == clean {
+			label := sc.Label
+			app.fmPinnedShortcuts = append(app.fmPinnedShortcuts[:i], app.fmPinnedShortcuts[i+1:]...)
+			_ = preferences.Set(fmPinnedPrefKey, app.fmPinnedShortcuts)
+			app.fmRebuildShortcuts()
+			app.statusMsg = fmt.Sprintf("已从快捷位置移除「%s」", label)
+			mygo.Haptics.Light()
+			return
+		}
+	}
+
+	label := filepath.Base(clean)
+	if label == "" || label == "." || label == "/" {
+		label = clean
+	}
+	app.fmPinnedShortcuts = append(app.fmPinnedShortcuts, files.Shortcut{
+		Label:  label,
+		Path:   clean,
+		Pinned: true,
+	})
+	_ = preferences.Set(fmPinnedPrefKey, app.fmPinnedShortcuts)
+	app.fmRebuildShortcuts()
+	app.statusMsg = fmt.Sprintf("已将「%s」加入左侧快捷位置", label)
+	mygo.Haptics.Success()
+}
+
+func (app *AppState) fmRemoveFocusedShortcut() {
+	if app.fmShortcutIdx < 0 || app.fmShortcutIdx >= len(app.fmShortcuts) {
+		return
+	}
+	sc := app.fmShortcuts[app.fmShortcutIdx]
+	if !sc.Pinned {
+		app.statusMsg = "系统默认快捷位置不可移除"
+		mygo.Haptics.Light()
+		return
+	}
+	app.fmTogglePinDir(sc.Path)
+}
+
+func (app *AppState) fmClearClipboard() {
+	if app.fmClipPath == "" {
+		return
+	}
+	app.fmClipPath = ""
+	app.fmClipOp = ""
+	app.statusMsg = "已取消剪贴板状态"
+	mygo.Haptics.Light()
 }
 
 func (app *AppState) fmOpenDir(dir string) {
@@ -82,8 +207,17 @@ func (app *AppState) fmActionsForCurrent() []string {
 	if e == nil {
 		return nil
 	}
+	if e.IsExe {
+		return []string{"添加到游戏库", "复制", "移动", "删除"}
+	}
 	if e.IsArchive {
 		return []string{"复制", "移动", "解压", "删除"}
+	}
+	if e.IsDir && !app.fmIsBuiltInShortcut(e.Path) {
+		if app.fmIsPinned(e.Path) {
+			return []string{"复制", "移动", "取消固定", "删除"}
+		}
+		return []string{"复制", "移动", "固定到左侧", "删除"}
 	}
 	return []string{"复制", "移动", "删除"}
 }
@@ -125,6 +259,34 @@ func (app *AppState) fmExecuteAction(action string) {
 		app.fmConfirmDelete = false
 		app.statusMsg = fmt.Sprintf("已剪切「%s」，进入目标目录按 Y 粘贴", entry.Name)
 		mygo.Haptics.Selection()
+
+	case "添加到游戏库":
+		if app.fmBusy {
+			return
+		}
+		app.fmActionOpen = false
+		app.fmConfirmDelete = false
+		app.fmBusy = true
+		app.statusMsg = fmt.Sprintf("正在将「%s」添加到 Steam 游戏库...", entry.Name)
+		go func() {
+			err := steam.AddFileToSteam(entry.Path)
+			if app.win != nil {
+				app.win.Update(func() {
+					app.fmBusy = false
+					if err != nil {
+						app.statusMsg = fmt.Sprintf("添加到游戏库失败: %v", err)
+					} else {
+						app.statusMsg = fmt.Sprintf("已将「%s」添加到非 Steam 游戏库", entry.Name)
+						mygo.Haptics.Success()
+					}
+				})
+			}
+		}()
+
+	case "固定到左侧", "取消固定":
+		app.fmActionOpen = false
+		app.fmConfirmDelete = false
+		app.fmTogglePinDir(entry.Path)
 
 	case "解压":
 		if app.fmBusy {
@@ -221,9 +383,9 @@ func (app *AppState) fmPaste() {
 				if err != nil {
 					app.statusMsg = fmt.Sprintf("粘贴失败: %v", err)
 				} else {
+					app.fmClipPath = ""
+					app.fmClipOp = ""
 					if op == "move" {
-						app.fmClipPath = ""
-						app.fmClipOp = ""
 						app.statusMsg = fmt.Sprintf("已移动到「%s」", filepath.Base(dst))
 					} else {
 						app.statusMsg = fmt.Sprintf("已复制为「%s」", filepath.Base(dst))
