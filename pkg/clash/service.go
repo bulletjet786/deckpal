@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"deckhero/pkg/rootctl"
@@ -151,9 +150,6 @@ WantedBy=multi-user.target
 // IsSystemServiceConfigured checks whether deckhero-clash.service is installed
 // and deckhero-rootctl has SUID root authorization to control it.
 func IsSystemServiceConfigured() bool {
-	if runtime.GOOS != "linux" {
-		return true
-	}
 	if _, err := os.Stat(SystemServicePath); err != nil {
 		return false
 	}
@@ -163,9 +159,6 @@ func IsSystemServiceConfigured() bool {
 // IsDesktopMode detects whether the app is running inside a desktop session with a Polkit auth agent
 // (e.g. KDE Plasma Desktop Mode) rather than SteamOS Gaming Mode (Gamescope).
 func IsDesktopMode() bool {
-	if runtime.GOOS != "linux" {
-		return true
-	}
 	// Check if KDE polkit auth agent is running (reliable signal for SteamOS Desktop Mode)
 	if err := exec.Command("pgrep", "-f", "polkit-kde-authentication-agent").Run(); err == nil {
 		return true
@@ -177,11 +170,8 @@ func IsDesktopMode() bool {
 	return false
 }
 
-// HasUserPassword checks whether the current Linux user has a password set (not NP/empty).
+// HasUserPassword checks whether the current SteamOS user has a password set (not NP/empty).
 func HasUserPassword() bool {
-	if runtime.GOOS != "linux" {
-		return true
-	}
 	u, err := user.Current()
 	if err != nil {
 		return true
@@ -200,9 +190,6 @@ func HasUserPassword() bool {
 // SetupSystemService ensures deckhero-clash.service is installed via deckhero-rootctl.
 // If deckhero-rootctl is not yet authorized, performs the one-time Desktop Mode SUID authorization first.
 func SetupSystemService() error {
-	if runtime.GOOS != "linux" {
-		return nil
-	}
 	if err := EnsureDirectories(); err != nil {
 		return err
 	}
@@ -239,9 +226,6 @@ func SetupSystemService() error {
 
 // StartService starts the system-level deckhero-clash.service via deckhero-rootctl.
 func StartService() error {
-	if runtime.GOOS != "linux" {
-		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
-	}
 	if !rootctl.IsAuthorized() {
 		return fmt.Errorf("Root 权限尚未授权，请先在桌面模式完成一次授权")
 	}
@@ -256,36 +240,24 @@ func StartService() error {
 
 // StopService stops the system-level deckhero-clash.service via deckhero-rootctl.
 func StopService() error {
-	if runtime.GOOS != "linux" {
-		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
-	}
 	_, err := rootctl.Run("clash", "stop")
 	return err
 }
 
 // RestartService restarts the system-level deckhero-clash.service via deckhero-rootctl.
 func RestartService() error {
-	if runtime.GOOS != "linux" {
-		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
-	}
 	_, err := rootctl.Run("clash", "restart")
 	return err
 }
 
 // EnableService enables deckhero-clash.service for auto-start via deckhero-rootctl.
 func EnableService() error {
-	if runtime.GOOS != "linux" {
-		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
-	}
 	_, err := rootctl.Run("clash", "enable")
 	return err
 }
 
 // DisableService disables deckhero-clash.service auto-start via deckhero-rootctl.
 func DisableService() error {
-	if runtime.GOOS != "linux" {
-		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
-	}
 	_, err := rootctl.Run("clash", "disable")
 	return err
 }
@@ -293,9 +265,6 @@ func DisableService() error {
 // UninstallSystemService removes deckhero-clash.service (and any leftover legacy system files)
 // passwordlessly via deckhero-rootctl.
 func UninstallSystemService() error {
-	if runtime.GOOS != "linux" {
-		return nil
-	}
 	if !rootctl.IsAuthorized() {
 		if _, err := os.Stat(SystemServicePath); err != nil {
 			return nil // Nothing installed at system level
@@ -308,9 +277,6 @@ func UninstallSystemService() error {
 
 // UninstallAll performs a complete, zero-residue uninstall of DeckHero including configs and system service.
 func UninstallAll(desktopEntryPath string) error {
-	if runtime.GOOS != "linux" {
-		return fmt.Errorf("卸载功能仅在 Linux/SteamOS 上可用")
-	}
 	// 1. Remove system-level service via deckhero-rootctl first
 	if err := UninstallSystemService(); err != nil {
 		return err
@@ -326,9 +292,6 @@ func UninstallAll(desktopEntryPath string) error {
 
 // IsServiceActive checks if deckhero-clash.service is currently active.
 func IsServiceActive() bool {
-	if runtime.GOOS != "linux" {
-		return false
-	}
 	if out, err := exec.Command("systemctl", "is-active", ServiceName).Output(); err == nil {
 		if strings.TrimSpace(string(out)) == "active" {
 			return true
@@ -343,9 +306,6 @@ func IsServiceActive() bool {
 
 // IsServiceEnabled checks if deckhero-clash.service is enabled for auto-start.
 func IsServiceEnabled() bool {
-	if runtime.GOOS != "linux" {
-		return false
-	}
 	if out, err := exec.Command("systemctl", "is-enabled", ServiceName).Output(); err == nil {
 		return strings.TrimSpace(string(out)) == "enabled"
 	}
@@ -354,9 +314,6 @@ func IsServiceEnabled() bool {
 
 // OpenPasswordSettings launches KDE Plasma User settings so new Steam Deck users can set a password.
 func OpenPasswordSettings() error {
-	if runtime.GOOS != "linux" {
-		return fmt.Errorf("仅在 SteamOS 桌面模式下可用")
-	}
 	if _, err := exec.LookPath("systemsettings"); err == nil {
 		return exec.Command("systemsettings", "kcm_users").Start()
 	}
@@ -373,18 +330,11 @@ func OpenWebUI() error {
 	url := "http://127.0.0.1:9090/ui/"
 	var cmd *exec.Cmd
 
-	switch runtime.GOOS {
-	case "linux":
-		if IsDesktopMode() {
-			cmd = exec.Command("xdg-open", url)
-		} else if _, err := exec.LookPath("steam"); err == nil {
-			cmd = exec.Command("steam", "steam://openurl/"+url)
-		} else {
-			cmd = exec.Command("xdg-open", url)
-		}
-	case "darwin":
-		cmd = exec.Command("open", url)
-	default:
+	if IsDesktopMode() {
+		cmd = exec.Command("xdg-open", url)
+	} else if _, err := exec.LookPath("steam"); err == nil {
+		cmd = exec.Command("steam", "steam://openurl/"+url)
+	} else {
 		cmd = exec.Command("xdg-open", url)
 	}
 

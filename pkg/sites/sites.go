@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/url"
 	"os/exec"
-	"runtime"
 	"strings"
 )
 
@@ -61,8 +60,7 @@ func ValidateURL(rawURL string) (string, error) {
 }
 
 // OpenInSteamBrowser opens a URL via Steam's built-in browser (`steam://openurl/<url>`)
-// on Linux/SteamOS, regardless of Gaming Mode or Desktop Mode.
-// On macOS (local dev preview), it falls back to `open`.
+// on SteamOS, regardless of Gaming Mode or Desktop Mode.
 func OpenInSteamBrowser(rawURL string) error {
 	cleaned, err := ValidateURL(rawURL)
 	if err != nil {
@@ -70,16 +68,9 @@ func OpenInSteamBrowser(rawURL string) error {
 	}
 
 	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "linux":
-		if _, err := exec.LookPath("steam"); err == nil {
-			cmd = exec.Command("steam", "steam://openurl/"+cleaned)
-		} else {
-			cmd = exec.Command("xdg-open", cleaned)
-		}
-	case "darwin":
-		cmd = exec.Command("open", cleaned)
-	default:
+	if _, err := exec.LookPath("steam"); err == nil {
+		cmd = exec.Command("steam", "steam://openurl/"+cleaned)
+	} else {
 		cmd = exec.Command("xdg-open", cleaned)
 	}
 

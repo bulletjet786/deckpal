@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"path/filepath"
-	"runtime"
 
 	"deckhero/pkg/clash"
 	"deckhero/pkg/files"
@@ -512,19 +511,7 @@ func (app *AppState) viewClash(c *ui.Context) {
 	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(4, 0).Children(func() {
 		ui.Column(c).Width(680).Gap(12).Children(func() {
 			// 引导 / 环境提示条
-			if runtime.GOOS != "linux" {
-				ui.Row(c).
-					Padding(11, 16).
-					Radius(12).
-					Background(ui.RGBA(56, 189, 248, 0.10)).
-					Border(1, ui.RGBA(56, 189, 248, 0.24)).
-					Children(func() {
-						ui.Text(c, "macOS 本地预览模式 · Linux 内核已自动排除，后台加速服务仅在 SteamOS 上运行").
-							FontSize(12).TextColor(ui.Hex("#7DD3FC"))
-					})
-			}
-
-			if runtime.GOOS == "linux" && !app.clashConfigured {
+			if !app.clashConfigured {
 				if !app.isDesktopMode {
 					ui.Row(c).
 						Padding(12, 16).
@@ -662,7 +649,7 @@ func (app *AppState) viewClash(c *ui.Context) {
 						pillText = "停止"
 						pillBg = ui.RGBA(239, 68, 68, 0.16)
 						pillFg = ui.Hex("#FCA5A5")
-					} else if runtime.GOOS == "linux" && !app.clashConfigured {
+					} else if !app.clashConfigured {
 						svcTitle = "首次授权并启动加速"
 						svcSub = "仅需在桌面模式授权一次，此后终身免密"
 						pillText = "授权"
@@ -818,7 +805,7 @@ func (app *AppState) viewClashQR(c *ui.Context) {
 func (app *AppState) viewSettings(c *ui.Context) {
 	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(4, 0).Children(func() {
 		ui.Column(c).Width(680).Gap(14).Children(func() {
-			if runtime.GOOS == "linux" && app.clashConfigured && !app.isDesktopMode && !app.rootctlAuthorized {
+			if app.clashConfigured && !app.isDesktopMode && !app.rootctlAuthorized {
 				ui.Row(c).
 					Padding(12, 16).
 					Radius(12).
@@ -874,7 +861,7 @@ func (app *AppState) viewSettings(c *ui.Context) {
 						rootPill = "已授权"
 						rootBg = ui.RGBA(16, 185, 129, 0.18)
 						rootFg = ui.Hex("#34D399")
-					} else if runtime.GOOS == "linux" && !app.isDesktopMode {
+					} else if !app.isDesktopMode {
 						rootSub = "请切换到「桌面模式」点此完成一次授权，之后在游戏模式永久免密"
 						rootPill = "需桌面模式"
 						rootBg = ui.RGBA(245, 158, 11, 0.18)

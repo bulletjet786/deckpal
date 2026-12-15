@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -94,23 +93,21 @@ func GetQuickShortcuts(steamRoot string) []Shortcut {
 	}
 
 	// Auto-detect SD cards / external drives on SteamOS (/run/media/* and /run/media/deck/*)
-	if runtime.GOOS == "linux" {
-		seen := map[string]bool{}
-		for _, pattern := range []string{"/run/media/*", "/run/media/deck/*"} {
-			matches, _ := filepath.Glob(pattern)
-			for _, m := range matches {
-				base := filepath.Base(m)
-				if base == "deck" || seen[m] {
-					continue
+	seen := map[string]bool{}
+	for _, pattern := range []string{"/run/media/*", "/run/media/deck/*"} {
+		matches, _ := filepath.Glob(pattern)
+		for _, m := range matches {
+			base := filepath.Base(m)
+			if base == "deck" || seen[m] {
+				continue
+			}
+			if fi, err := os.Stat(m); err == nil && fi.IsDir() {
+				seen[m] = true
+				label := "SD 卡"
+				if base != "mmcblk0p1" {
+					label = "存储 · " + base
 				}
-				if fi, err := os.Stat(m); err == nil && fi.IsDir() {
-					seen[m] = true
-					label := "SD 卡"
-					if base != "mmcblk0p1" {
-						label = "存储 · " + base
-					}
-					list = append(list, Shortcut{Label: label, Path: m})
-				}
+				list = append(list, Shortcut{Label: label, Path: m})
 			}
 		}
 	}

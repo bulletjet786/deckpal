@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"deckhero/pkg/rootctl/verify"
@@ -23,9 +22,6 @@ func GetBinaryPath() string {
 
 // IsInstalled reports whether deckhero-rootctl exists on disk.
 func IsInstalled() bool {
-	if runtime.GOOS != "linux" {
-		return false
-	}
 	st, err := os.Stat(GetBinaryPath())
 	return err == nil && !st.IsDir()
 }
@@ -33,9 +29,6 @@ func IsInstalled() bool {
 // IsAuthorized verifies at runtime that deckhero-rootctl runs with effective UID 0
 // (confirming root ownership, SUID bit, and a non-nosuid mount).
 func IsAuthorized() bool {
-	if runtime.GOOS != "linux" {
-		return false
-	}
 	p := GetBinaryPath()
 	if _, err := os.Stat(p); err != nil {
 		return false
@@ -70,7 +63,7 @@ func gunzipEmbedded() ([]byte, error) {
 // automatically invokes `deckhero-rootctl self-upgrade <tmp> <sig>` so SUID root privileges
 // carry over across DeckHero upgrades with zero password prompts.
 func ExtractAndSync() error {
-	if runtime.GOOS != "linux" || !HasEmbeddedBinary {
+	if !HasEmbeddedBinary {
 		return nil
 	}
 	data, err := gunzipEmbedded()
@@ -123,9 +116,6 @@ func ExtractAndSync() error {
 // Authorize performs the one-time Desktop Mode elevation prompt to grant SUID root
 // (`chown root:root` + `chmod 4755`) to deckhero-rootctl.
 func Authorize() error {
-	if runtime.GOOS != "linux" {
-		return fmt.Errorf("Root 权限仅在 Linux/SteamOS 上可用")
-	}
 	if err := ExtractAndSync(); err != nil {
 		return err
 	}
@@ -150,9 +140,6 @@ func Authorize() error {
 
 // Run executes a whitelisted deckhero-rootctl subcommand and returns its combined output.
 func Run(args ...string) (string, error) {
-	if runtime.GOOS != "linux" {
-		return "", fmt.Errorf("deckhero-rootctl 仅在 Linux/SteamOS 上可用")
-	}
 	if !IsAuthorized() {
 		return "", fmt.Errorf("Root 权限尚未授权，请先在桌面模式完成一次授权")
 	}

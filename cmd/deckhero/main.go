@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"runtime"
 	"time"
 
 	"deckhero/pkg/clash"
@@ -114,24 +113,22 @@ func newAppState() *AppState {
 	preferences.Get("developer_mode", &app.devMode)
 	preferences.Get("show_clash_tab", &app.showClashTab)
 
-	// 在 Linux/SteamOS 上，静默完成免密自举初始化：同步 SUID Root 执行器（已授权旧版会自动验签自升级）、写入桌面快捷方式；仅开启网络加速时按需解压内核/WebUI
-	if runtime.GOOS == "linux" {
-		if rootctl.HasEmbeddedBinary {
-			if err := rootctl.ExtractAndSync(); err != nil {
-				log.Printf("[rootctl] 同步 Root 执行器警告: %v", err)
-			}
+	// 静默完成免密自举初始化：同步 SUID Root 执行器（已授权旧版会自动验签自升级）、写入桌面快捷方式；仅开启网络加速时按需解压内核/WebUI
+	if rootctl.HasEmbeddedBinary {
+		if err := rootctl.ExtractAndSync(); err != nil {
+			log.Printf("[rootctl] 同步 Root 执行器警告: %v", err)
 		}
-		app.rootctlAuthorized = rootctl.IsAuthorized()
-		app.clashConfigured = clash.IsSystemServiceConfigured()
+	}
+	app.rootctlAuthorized = rootctl.IsAuthorized()
+	app.clashConfigured = clash.IsSystemServiceConfigured()
 
-		if app.showClashTab && clash.HasEmbeddedAssets {
-			if err := clash.ExtractAssets(); err != nil {
-				log.Printf("[clash] 资源提取警告: %v", err)
-			}
+	if app.showClashTab && clash.HasEmbeddedAssets {
+		if err := clash.ExtractAssets(); err != nil {
+			log.Printf("[clash] 资源提取警告: %v", err)
 		}
-		if exePath, err := os.Executable(); err == nil {
-			_, _ = steam.EnsureDesktopEntry(exePath)
-		}
+	}
+	if exePath, err := os.Executable(); err == nil {
+		_, _ = steam.EnsureDesktopEntry(exePath)
 	}
 
 	app.loadGames()
@@ -362,10 +359,6 @@ func (app *AppState) triggerClashOpenWebUI() {
 }
 
 func (app *AppState) triggerClashToggleService() {
-	if runtime.GOOS != "linux" {
-		app.statusMsg = "macOS 预览模式：加速守护进程仅在 SteamOS 上运行"
-		return
-	}
 	if !app.clashActive {
 		if !app.clashConfigured && !app.isDesktopMode {
 			app.statusMsg = "首次开启网络加速需先切换到桌面模式完成授权"
@@ -385,10 +378,6 @@ func (app *AppState) triggerClashToggleService() {
 }
 
 func (app *AppState) triggerClashToggleAutoStart() {
-	if runtime.GOOS != "linux" {
-		app.statusMsg = "macOS 预览模式：开机自启仅在 SteamOS 上可用"
-		return
-	}
 	if !app.clashEnabled {
 		if !app.clashConfigured {
 			app.statusMsg = "请先点击「首次授权并启动」完成初始化"
@@ -450,10 +439,6 @@ func (app *AppState) closeQRPush() {
 }
 
 func (app *AppState) triggerSettingsAddToSteam() {
-	if runtime.GOOS != "linux" {
-		app.statusMsg = "macOS 预览模式：此操作仅在 SteamOS 上可用"
-		return
-	}
 	exePath, err := os.Executable()
 	if err != nil {
 		app.statusMsg = fmt.Sprintf("定位程序路径失败: %v", err)
@@ -467,10 +452,6 @@ func (app *AppState) triggerSettingsAddToSteam() {
 }
 
 func (app *AppState) triggerSettingsAuthorizeRootctl() {
-	if runtime.GOOS != "linux" {
-		app.statusMsg = "macOS 预览模式：Root 权限仅在 SteamOS 上可用"
-		return
-	}
 	if app.rootctlAuthorized {
 		app.statusMsg = "Root 权限已授权（SUID Root），游戏模式免密执行且 OTA 不失效"
 		return
@@ -510,11 +491,6 @@ func (app *AppState) triggerSettingsAuthorizeRootctl() {
 }
 
 func (app *AppState) triggerSettingsUninstall() {
-	if runtime.GOOS != "linux" {
-		app.confirmUninstall = false
-		app.statusMsg = "macOS 预览模式：卸载功能仅在 SteamOS 上可用"
-		return
-	}
 	if app.clashConfigured && !app.isDesktopMode && !app.rootctlAuthorized {
 		app.confirmUninstall = false
 		app.statusMsg = "已启用网络加速服务，请先在桌面模式授权 Root 权限后再卸载"
@@ -577,7 +553,7 @@ func (app *AppState) triggerSettingsToggleClashTab() {
 	app.showClashTab = !app.showClashTab
 	_ = preferences.Set("show_clash_tab", app.showClashTab)
 	if app.showClashTab {
-		if runtime.GOOS == "linux" && clash.HasEmbeddedAssets {
+		if clash.HasEmbeddedAssets {
 			go func() {
 				if err := clash.ExtractAssets(); err != nil {
 					log.Printf("[clash] 资源提取警告: %v", err)
@@ -1044,9 +1020,7 @@ func newRootCmd() *cobra.Command {
 func runGUI() error {
 	// 防止 SteamOS 游戏模式注入 GTK_IM_MODULE=Steam 后，mygo 窗口首次获焦即触发
 	// gtk_im_context_focus_in 导致一打开应用就弹出虚拟键盘/输入法框。
-	if runtime.GOOS == "linux" {
-		_ = os.Setenv("GTK_IM_MODULE", "gtk-im-context-simple")
-	}
+	_ = os.Setenv("GTK_IM_MODULE", "gtk-im-context-simple")
 
 	log.Println("[DeckHero] Initializing app state with Clash support...")
 	app := newAppState()
