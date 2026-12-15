@@ -42,11 +42,6 @@ func GetSteamRootPaths() []string {
 		return []string{
 			filepath.Join(home, "Library/Application Support/Steam"),
 		}
-	case "windows":
-		return []string{
-			`C:\Program Files (x86)\Steam`,
-			`C:\Program Files\Steam`,
-		}
 	default:
 		return []string{filepath.Join(home, ".local/share/Steam")}
 	}
@@ -253,8 +248,6 @@ func LaunchGame(appid string) error {
 		}
 	case "darwin":
 		cmd = exec.Command("open", url)
-	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
 	default:
 		cmd = exec.Command("xdg-open", url)
 	}

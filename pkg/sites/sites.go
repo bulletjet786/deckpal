@@ -62,7 +62,7 @@ func ValidateURL(rawURL string) (string, error) {
 
 // OpenInSteamBrowser opens a URL via Steam's built-in browser (`steam://openurl/<url>`)
 // on Linux/SteamOS, regardless of Gaming Mode or Desktop Mode.
-// On macOS/Windows (local dev preview), it falls back to the OS default opener.
+// On macOS (local dev preview), it falls back to `open`.
 func OpenInSteamBrowser(rawURL string) error {
 	cleaned, err := ValidateURL(rawURL)
 	if err != nil {
@@ -79,8 +79,6 @@ func OpenInSteamBrowser(rawURL string) error {
 		}
 	case "darwin":
 		cmd = exec.Command("open", cleaned)
-	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", cleaned)
 	default:
 		cmd = exec.Command("xdg-open", cleaned)
 	}
