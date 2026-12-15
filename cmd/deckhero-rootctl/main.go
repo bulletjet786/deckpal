@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	"deckhero/pkg/helper/verify"
+	"deckhero/pkg/rootctl/verify"
 )
 
 const (
@@ -19,19 +19,19 @@ const (
 	clashServicePath     = "/etc/systemd/system/deckhero-clash.service"
 	legacyPolkitRulePath = "/etc/polkit-1/rules.d/50-deckhero-service.rules"
 	legacyAtomicKeepPath = "/etc/atomic-update.conf.d/deckhero.conf"
-	maxHelperBinarySize  = 32 * 1024 * 1024 // 32 MB safety cap
+	maxRootctlBinarySize = 32 * 1024 * 1024 // 32 MB safety cap
 )
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "deckhero-helper: missing subcommand")
+		fmt.Fprintln(os.Stderr, "deckhero-rootctl: missing subcommand")
 		os.Exit(2)
 	}
 
 	subcmd := os.Args[1]
 	switch subcmd {
 	case "version":
-		fmt.Println(verify.HelperVersion)
+		fmt.Println(verify.Version)
 		return
 	case "status":
 		if os.Geteuid() == 0 {
@@ -52,7 +52,7 @@ func main() {
 	switch subcmd {
 	case "clash-setup":
 		if len(os.Args) != 3 {
-			err = fmt.Errorf("usage: deckhero-helper clash-setup <user-home>")
+			err = fmt.Errorf("usage: deckhero-rootctl clash-setup <user-home>")
 		} else {
 			err = cmdClashSetup(os.Args[2])
 		}
@@ -70,7 +70,7 @@ func main() {
 		err = cmdClashUninstall()
 	case "self-upgrade":
 		if len(os.Args) != 4 {
-			err = fmt.Errorf("usage: deckhero-helper self-upgrade <new-binary-path> <sig-hex>")
+			err = fmt.Errorf("usage: deckhero-rootctl self-upgrade <new-binary-path> <sig-hex>")
 		} else {
 			err = cmdSelfUpgrade(os.Args[2], os.Args[3])
 		}
@@ -86,7 +86,7 @@ func main() {
 
 func escalateToRoot() error {
 	if os.Geteuid() != 0 {
-		return fmt.Errorf("deckhero-helper 尚未获得 SUID root 授权 (euid=%d)", os.Geteuid())
+		return fmt.Errorf("deckhero-rootctl 尚未获得 SUID root 授权 (euid=%d)", os.Geteuid())
 	}
 	if err := syscall.Setgid(0); err != nil {
 		return fmt.Errorf("setgid(0) failed: %w", err)
@@ -185,12 +185,12 @@ func cmdSelfUpgrade(newBinPath, sigHex string) error {
 	}
 	defer f.Close()
 
-	data, err := io.ReadAll(io.LimitReader(f, maxHelperBinarySize+1))
+	data, err := io.ReadAll(io.LimitReader(f, maxRootctlBinarySize+1))
 	if err != nil {
-		return fmt.Errorf("read candidate helper: %w", err)
+		return fmt.Errorf("read candidate binary: %w", err)
 	}
-	if len(data) > maxHelperBinarySize {
-		return fmt.Errorf("candidate helper exceeds %d bytes", maxHelperBinarySize)
+	if len(data) > maxRootctlBinarySize {
+		return fmt.Errorf("candidate binary exceeds %d bytes", maxRootctlBinarySize)
 	}
 
 	if err := verify.VerifyBinarySignature(data, sigHex); err != nil {
@@ -206,7 +206,7 @@ func cmdSelfUpgrade(newBinPath, sigHex string) error {
 	}
 
 	dir := filepath.Dir(selfPath)
-	tmpFile, err := os.CreateTemp(dir, ".deckhero-helper.upgrade-*")
+	tmpFile, err := os.CreateTemp(dir, ".deckhero-rootctl.upgrade-*")
 	if err != nil {
 		return fmt.Errorf("create temp upgrade file: %w", err)
 	}

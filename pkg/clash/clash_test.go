@@ -38,20 +38,6 @@ func TestGenerateServiceUnitContent(t *testing.T) {
 	}
 }
 
-func TestGeneratePolkitAndAtomicKeep(t *testing.T) {
-	rule := GeneratePolkitRule()
-	if !strings.Contains(rule, ServiceName) {
-		t.Errorf("expected %s in polkit rule", ServiceName)
-	}
-	if !strings.Contains(rule, "org.freedesktop.systemd1.manage-units") {
-		t.Error("expected manage-units in polkit rule")
-	}
-	keep := GenerateAtomicUpdateKeep()
-	if strings.TrimSpace(keep) != PolkitRulePath {
-		t.Errorf("expected atomic keep path %s, got %q", PolkitRulePath, keep)
-	}
-}
-
 func TestCheckControllerMock(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/version" {

@@ -9,7 +9,7 @@ import (
 
 	"deckhero/pkg/clash"
 	"deckhero/pkg/files"
-	"deckhero/pkg/helper"
+	"deckhero/pkg/rootctl"
 	"deckhero/pkg/sites"
 	"deckhero/pkg/steam"
 
@@ -50,26 +50,26 @@ type AppState struct {
 	gamesCount      int
 
 	// Clash Module
-	clashActive      bool
-	clashEnabled     bool
-	clashConfigured  bool
-	clashBusy        bool
-	helperAuthorized bool
-	helperBusy       bool
-	isDesktopMode    bool
-	hasUserPassword  bool
-	clashVersion     string
-	subURL           string
-	clashFocus       int // 0=打开控制面板, 1=启停加速, 2=开机自启, 3=手机扫码导入
-	settingsFocus    int // 0=添加到 Steam, 1=Root 权限助手, 2=版本号, 3=开发者选项(或卸载), 4=卸载 DeckHero
-	confirmUninstall bool
-	devMode          bool
-	showClashTab     bool
-	versionTapCount  int
-	pushServer       *clash.PushServer
-	qrBitmap         *ui.Bitmap
-	qrURL            string
-	qrOpen           bool
+	clashActive       bool
+	clashEnabled      bool
+	clashConfigured   bool
+	clashBusy         bool
+	rootctlAuthorized bool
+	rootctlBusy       bool
+	isDesktopMode     bool
+	hasUserPassword   bool
+	clashVersion      string
+	subURL            string
+	clashFocus        int // 0=打开控制面板, 1=启停加速, 2=开机自启, 3=手机扫码导入
+	settingsFocus     int // 0=添加到 Steam, 1=Root 权限, 2=版本号, 3=开发者选项(或卸载), 4=卸载 DeckHero
+	confirmUninstall  bool
+	devMode           bool
+	showClashTab      bool
+	versionTapCount   int
+	pushServer        *clash.PushServer
+	qrBitmap          *ui.Bitmap
+	qrURL             string
+	qrOpen            bool
 
 	// File Manager Module
 	fmDir             string
@@ -113,14 +113,14 @@ func newAppState() *AppState {
 	preferences.Get("developer_mode", &app.devMode)
 	preferences.Get("show_clash_tab", &app.showClashTab)
 
-	// 在 Linux/SteamOS 上，静默完成免密自举初始化：同步 SUID Root 助手（已授权旧版会自动验签自升级）、写入桌面快捷方式；仅开启网络加速时按需解压内核/WebUI
+	// 在 Linux/SteamOS 上，静默完成免密自举初始化：同步 SUID Root 执行器（已授权旧版会自动验签自升级）、写入桌面快捷方式；仅开启网络加速时按需解压内核/WebUI
 	if runtime.GOOS == "linux" {
-		if helper.HasEmbeddedHelper {
-			if err := helper.ExtractAndSync(); err != nil {
-				log.Printf("[helper] 同步 Root 助手警告: %v", err)
+		if rootctl.HasEmbeddedBinary {
+			if err := rootctl.ExtractAndSync(); err != nil {
+				log.Printf("[rootctl] 同步 Root 执行器警告: %v", err)
 			}
 		}
-		app.helperAuthorized = helper.IsAuthorized()
+		app.rootctlAuthorized = rootctl.IsAuthorized()
 		app.clashConfigured = clash.IsSystemServiceConfigured()
 
 		if app.showClashTab && clash.HasEmbeddedAssets {
@@ -294,7 +294,7 @@ func (app *AppState) openSite(idx int) {
 
 func (app *AppState) refreshClashStatus() {
 	go func() {
-		helperAuth := helper.IsAuthorized()
+		rootAuth := rootctl.IsAuthorized()
 		configured := clash.IsSystemServiceConfigured()
 		desktop := clash.IsDesktopMode()
 		hasPwd := clash.HasUserPassword()
@@ -315,7 +315,7 @@ func (app *AppState) refreshClashStatus() {
 
 		if app.win != nil {
 			app.win.Update(func() {
-				app.helperAuthorized = helperAuth
+				app.rootctlAuthorized = rootAuth
 				app.clashConfigured = configured
 				app.isDesktopMode = desktop
 				app.hasUserPassword = hasPwd
@@ -465,42 +465,42 @@ func (app *AppState) triggerSettingsAddToSteam() {
 	}
 }
 
-func (app *AppState) triggerSettingsAuthorizeHelper() {
+func (app *AppState) triggerSettingsAuthorizeRootctl() {
 	if runtime.GOOS != "linux" {
-		app.statusMsg = "macOS 预览模式：Root 权限助手仅在 SteamOS 上可用"
+		app.statusMsg = "macOS 预览模式：Root 权限仅在 SteamOS 上可用"
 		return
 	}
-	if app.helperAuthorized {
-		app.statusMsg = "Root 权限助手已授权（SUID Root），游戏模式免密执行且 OTA 不失效"
+	if app.rootctlAuthorized {
+		app.statusMsg = "Root 权限已授权（SUID Root），游戏模式免密执行且 OTA 不失效"
 		return
 	}
-	if app.helperBusy {
+	if app.rootctlBusy {
 		return
 	}
 	if !app.isDesktopMode {
-		app.statusMsg = "首次授权 Root 权限助手请先切换到桌面模式，授权一次后游戏模式永久免密"
+		app.statusMsg = "首次授权 Root 权限请先切换到桌面模式，授权一次后游戏模式永久免密"
 		return
 	}
 	if !app.hasUserPassword {
 		app.statusMsg = "当前账户尚未设置密码，请先在桌面系统设置中设置密码后再授权"
 		return
 	}
-	app.helperBusy = true
-	app.statusMsg = "正在授权 Root 权限助手，请在弹窗中输入密码..."
+	app.rootctlBusy = true
+	app.statusMsg = "正在授权 Root 权限，请在弹窗中输入密码..."
 
 	go func() {
-		err := helper.Authorize()
-		auth := helper.IsAuthorized()
+		err := rootctl.Authorize()
+		auth := rootctl.IsAuthorized()
 		configured := clash.IsSystemServiceConfigured()
 		if app.win != nil {
 			app.win.Update(func() {
-				app.helperBusy = false
-				app.helperAuthorized = auth
+				app.rootctlBusy = false
+				app.rootctlAuthorized = auth
 				app.clashConfigured = configured
 				if err != nil {
 					app.statusMsg = fmt.Sprintf("授权失败: %v", err)
 				} else {
-					app.statusMsg = "Root 权限助手授权成功！后续游戏模式与版本升级均自动免密继承"
+					app.statusMsg = "Root 权限授权成功！后续游戏模式与版本升级均自动免密继承"
 					mygo.Haptics.Success()
 				}
 			})
@@ -514,9 +514,9 @@ func (app *AppState) triggerSettingsUninstall() {
 		app.statusMsg = "macOS 预览模式：卸载功能仅在 SteamOS 上可用"
 		return
 	}
-	if app.clashConfigured && !app.isDesktopMode && !app.helperAuthorized {
+	if app.clashConfigured && !app.isDesktopMode && !app.rootctlAuthorized {
 		app.confirmUninstall = false
-		app.statusMsg = "已启用网络加速服务，请先切换到桌面模式再点击卸载"
+		app.statusMsg = "已启用网络加速服务，请先在桌面模式授权 Root 权限后再卸载"
 		return
 	}
 	if !app.confirmUninstall {
@@ -798,7 +798,7 @@ func (app *AppState) startGamepadPoller() {
 							case 0:
 								app.triggerSettingsAddToSteam()
 							case 1:
-								app.triggerSettingsAuthorizeHelper()
+								app.triggerSettingsAuthorizeRootctl()
 							case 2:
 								app.triggerSettingsVersionTap()
 							case 3:
@@ -968,15 +968,15 @@ func main() {
 			}
 			log.Println("[DeckHero] Assets extracted successfully!")
 			return
-		case "--authorize-helper":
-			log.Println("[DeckHero] Authorizing SUID root helper...")
-			if err := helper.Authorize(); err != nil {
-				log.Fatalf("[DeckHero] Helper authorization failed: %v", err)
+		case "--authorize-rootctl":
+			log.Println("[DeckHero] Authorizing SUID rootctl...")
+			if err := rootctl.Authorize(); err != nil {
+				log.Fatalf("[DeckHero] rootctl authorization failed: %v", err)
 			}
-			log.Println("[DeckHero] SUID root helper authorized successfully!")
+			log.Println("[DeckHero] SUID rootctl authorized successfully!")
 			return
 		case "--setup-service":
-			log.Println("[DeckHero] Setting up system clash service & polkit rule...")
+			log.Println("[DeckHero] Setting up system clash service via rootctl...")
 			if err := clash.SetupSystemService(); err != nil {
 				log.Fatalf("[DeckHero] Setup failed: %v", err)
 			}
@@ -996,9 +996,10 @@ func main() {
 			fmt.Println("DeckHero - Steam Deck Native Toolbox")
 			fmt.Println("Usage:")
 			fmt.Println("  deckhero                 Launch native GUI")
-			fmt.Println("  deckhero --extract       Extract embedded mihomo & webui assets")
-			fmt.Println("  deckhero --setup-service One-time setup of deckhero-clash.service & polkit rule")
-			fmt.Println("  deckhero --add-to-steam  Add DeckHero as a Non-Steam Game via steamos-add-to-steam")
+			fmt.Println("  deckhero --extract           Extract embedded mihomo & webui assets")
+			fmt.Println("  deckhero --authorize-rootctl One-time SUID root authorization for deckhero-rootctl")
+			fmt.Println("  deckhero --setup-service     Install deckhero-clash.service via deckhero-rootctl")
+			fmt.Println("  deckhero --add-to-steam      Add DeckHero as a Non-Steam Game via steamos-add-to-steam")
 			return
 		}
 	}

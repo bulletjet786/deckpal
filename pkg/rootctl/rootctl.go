@@ -1,4 +1,4 @@
-package helper
+package rootctl
 
 import (
 	"bytes"
@@ -11,32 +11,32 @@ import (
 	"runtime"
 	"strings"
 
-	"deckhero/pkg/helper/verify"
+	"deckhero/pkg/rootctl/verify"
 )
 
-// GetHelperPath returns the canonical SSD path for the SUID root helper binary.
+// GetBinaryPath returns the canonical SSD path for the SUID root executor binary.
 // Must reside on /home (never on an SD card mounted with nosuid).
-func GetHelperPath() string {
+func GetBinaryPath() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "share", "deckhero", "bin", "deckhero-helper")
+	return filepath.Join(home, ".local", "share", "deckhero", "bin", "deckhero-rootctl")
 }
 
-// IsInstalled reports whether deckhero-helper exists on disk.
+// IsInstalled reports whether deckhero-rootctl exists on disk.
 func IsInstalled() bool {
 	if runtime.GOOS != "linux" {
 		return false
 	}
-	st, err := os.Stat(GetHelperPath())
+	st, err := os.Stat(GetBinaryPath())
 	return err == nil && !st.IsDir()
 }
 
-// IsAuthorized verifies at runtime that deckhero-helper has effective UID 0
+// IsAuthorized verifies at runtime that deckhero-rootctl runs with effective UID 0
 // (confirming root ownership, SUID bit, and a non-nosuid mount).
 func IsAuthorized() bool {
 	if runtime.GOOS != "linux" {
 		return false
 	}
-	p := GetHelperPath()
+	p := GetBinaryPath()
 	if _, err := os.Stat(p); err != nil {
 		return false
 	}
@@ -47,31 +47,30 @@ func IsAuthorized() bool {
 	return strings.TrimSpace(string(out)) == "authorized"
 }
 
-// gunzipEmbedded decompresses the embedded deckhero-helper binary into memory.
 func gunzipEmbedded() ([]byte, error) {
-	if !HasEmbeddedHelper || len(embeddedHelperGZ) == 0 {
-		return nil, fmt.Errorf("当前构建未内嵌 deckhero-helper")
+	if !HasEmbeddedBinary || len(embeddedRootctlGZ) == 0 {
+		return nil, fmt.Errorf("当前构建未内嵌 deckhero-rootctl")
 	}
-	gr, err := gzip.NewReader(bytes.NewReader(embeddedHelperGZ))
+	gr, err := gzip.NewReader(bytes.NewReader(embeddedRootctlGZ))
 	if err != nil {
-		return nil, fmt.Errorf("解压 deckhero-helper 失败: %w", err)
+		return nil, fmt.Errorf("解压 deckhero-rootctl 失败: %w", err)
 	}
 	defer gr.Close()
 	data, err := io.ReadAll(gr)
 	if err != nil {
-		return nil, fmt.Errorf("读取解压后的 deckhero-helper 失败: %w", err)
+		return nil, fmt.Errorf("读取解压后的 deckhero-rootctl 失败: %w", err)
 	}
 	return data, nil
 }
 
-// ExtractAndSync ensures deckhero-helper is extracted to ~/.local/share/deckhero/bin/deckhero-helper
+// ExtractAndSync ensures deckhero-rootctl is extracted to ~/.local/share/deckhero/bin/deckhero-rootctl
 // and kept up to date with the embedded signed binary.
 //
-// If an older authorized SUID helper is already installed, ExtractAndSync automatically
-// invokes `deckhero-helper self-upgrade <tmp> <sig>` so SUID root privileges carry over
-// across DeckHero upgrades with zero password prompts.
+// If an older authorized SUID deckhero-rootctl is already installed, ExtractAndSync
+// automatically invokes `deckhero-rootctl self-upgrade <tmp> <sig>` so SUID root privileges
+// carry over across DeckHero upgrades with zero password prompts.
 func ExtractAndSync() error {
-	if runtime.GOOS != "linux" || !HasEmbeddedHelper {
+	if runtime.GOOS != "linux" || !HasEmbeddedBinary {
 		return nil
 	}
 	data, err := gunzipEmbedded()
@@ -80,10 +79,10 @@ func ExtractAndSync() error {
 	}
 	sigHex := embeddedSigHex()
 	if err := verify.VerifyBinarySignature(data, sigHex); err != nil {
-		return fmt.Errorf("内嵌 deckhero-helper 签名校验失败: %w", err)
+		return fmt.Errorf("内嵌 deckhero-rootctl 签名校验失败: %w", err)
 	}
 
-	target := GetHelperPath()
+	target := GetBinaryPath()
 	binDir := filepath.Dir(target)
 	if err := os.MkdirAll(binDir, 0755); err != nil {
 		return fmt.Errorf("创建目录 %s 失败: %w", binDir, err)
@@ -94,17 +93,16 @@ func ExtractAndSync() error {
 		if verify.SHA256Hex(existing) == wantHash {
 			return nil // Already up to date
 		}
-		// Existing helper differs: if it is already SUID root, use verified self-upgrade!
 		if IsAuthorized() {
 			tmpPath := target + ".new"
 			if err := os.WriteFile(tmpPath, data, 0755); err != nil {
-				return fmt.Errorf("写入新版 helper 临时文件失败: %w", err)
+				return fmt.Errorf("写入新版 deckhero-rootctl 临时文件失败: %w", err)
 			}
 			defer os.Remove(tmpPath)
 
 			out, err := exec.Command(target, "self-upgrade", tmpPath, sigHex).CombinedOutput()
 			if err != nil {
-				return fmt.Errorf("helper 验签自升级失败: %v (%s)", err, strings.TrimSpace(string(out)))
+				return fmt.Errorf("deckhero-rootctl 验签自升级失败: %v (%s)", err, strings.TrimSpace(string(out)))
 			}
 			return nil
 		}
@@ -113,20 +111,20 @@ func ExtractAndSync() error {
 	// Fresh install or replacing an unauthorized binary.
 	tmpPath := target + ".extracting"
 	if err := os.WriteFile(tmpPath, data, 0755); err != nil {
-		return fmt.Errorf("提取 deckhero-helper 失败: %w", err)
+		return fmt.Errorf("提取 deckhero-rootctl 失败: %w", err)
 	}
 	if err := os.Rename(tmpPath, target); err != nil {
 		_ = os.Remove(tmpPath)
-		return fmt.Errorf("安装 deckhero-helper 失败: %w", err)
+		return fmt.Errorf("安装 deckhero-rootctl 失败: %w", err)
 	}
 	return nil
 }
 
-// Authorize performs the one-time Desktop Mode pkexec authorization:
-// sets owner to root:root and mode to 4755 (SUID root) on deckhero-helper.
+// Authorize performs the one-time Desktop Mode elevation prompt to grant SUID root
+// (`chown root:root` + `chmod 4755`) to deckhero-rootctl.
 func Authorize() error {
 	if runtime.GOOS != "linux" {
-		return fmt.Errorf("Root 权限助手仅在 Linux/SteamOS 上可用")
+		return fmt.Errorf("Root 权限仅在 Linux/SteamOS 上可用")
 	}
 	if err := ExtractAndSync(); err != nil {
 		return err
@@ -135,9 +133,9 @@ func Authorize() error {
 		return nil
 	}
 
-	target := GetHelperPath()
+	target := GetBinaryPath()
 	if _, err := exec.LookPath("pkexec"); err != nil {
-		return fmt.Errorf("未找到 pkexec 图形授权工具，请在桌面模式终端手动执行: sudo chown root:root %s && sudo chmod 4755 %s", target, target)
+		return fmt.Errorf("未找到图形授权工具，请在桌面模式终端手动执行: sudo chown root:root %s && sudo chmod 4755 %s", target, target)
 	}
 
 	cmd := exec.Command("pkexec", "sh", "-c", `chown root:root "$1" && chmod 4755 "$1"`, "--", target)
@@ -150,18 +148,18 @@ func Authorize() error {
 	return nil
 }
 
-// Run executes a whitelisted deckhero-helper subcommand and returns its combined output.
+// Run executes a whitelisted deckhero-rootctl subcommand and returns its combined output.
 func Run(args ...string) (string, error) {
 	if runtime.GOOS != "linux" {
-		return "", fmt.Errorf("deckhero-helper 仅在 Linux/SteamOS 上可用")
+		return "", fmt.Errorf("deckhero-rootctl 仅在 Linux/SteamOS 上可用")
 	}
 	if !IsAuthorized() {
-		return "", fmt.Errorf("Root 权限助手尚未授权，请先在桌面模式完成一次授权")
+		return "", fmt.Errorf("Root 权限尚未授权，请先在桌面模式完成一次授权")
 	}
-	out, err := exec.Command(GetHelperPath(), args...).CombinedOutput()
+	out, err := exec.Command(GetBinaryPath(), args...).CombinedOutput()
 	text := strings.TrimSpace(string(out))
 	if err != nil {
-		return text, fmt.Errorf("helper %s 失败: %v (%s)", strings.Join(args, " "), err, text)
+		return text, fmt.Errorf("rootctl %s 失败: %v (%s)", strings.Join(args, " "), err, text)
 	}
 	return text, nil
 }

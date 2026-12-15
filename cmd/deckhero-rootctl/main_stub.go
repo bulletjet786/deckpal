@@ -8,6 +8,6 @@ import (
 )
 
 func main() {
-	fmt.Fprintln(os.Stderr, "deckhero-helper is only supported on Linux/SteamOS")
+	fmt.Fprintln(os.Stderr, "deckhero-rootctl is only supported on Linux/SteamOS")
 	os.Exit(1)
 }

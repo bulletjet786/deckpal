@@ -9,14 +9,12 @@ import (
 	"runtime"
 	"strings"
 
-	"deckhero/pkg/helper"
+	"deckhero/pkg/rootctl"
 )
 
 const (
-	ServiceName          = "deckhero-clash.service"
-	SystemServicePath    = "/etc/systemd/system/deckhero-clash.service"
-	PolkitRulePath       = "/etc/polkit-1/rules.d/50-deckhero-service.rules"
-	AtomicUpdateKeepPath = "/etc/atomic-update.conf.d/deckhero.conf"
+	ServiceName       = "deckhero-clash.service"
+	SystemServicePath = "/etc/systemd/system/deckhero-clash.service"
 )
 
 // Default paths for SteamOS / Linux.
@@ -150,32 +148,8 @@ WantedBy=multi-user.target
 `, GetConfigDir(), GetMihomoBinPath(), GetConfigDir())
 }
 
-// GeneratePolkitRule returns the scoped polkit rule allowing wheel users to
-// manage deckhero-clash.service without password prompts.
-func GeneratePolkitRule() string {
-	return `// Allow wheel group (deck) to manage deckhero-clash.service without password prompts
-polkit.addRule(function(action, subject) {
-    if (!subject.isInGroup("wheel")) {
-        return;
-    }
-    if (action.id === "org.freedesktop.systemd1.manage-units" &&
-        action.lookup("unit") === "deckhero-clash.service") {
-        return polkit.Result.YES;
-    }
-    if (action.id === "org.freedesktop.systemd1.manage-unit-files") {
-        return polkit.Result.YES;
-    }
-});
-`
-}
-
-// GenerateAtomicUpdateKeep returns the SteamOS OTA keep-list entry preserving the polkit rule.
-func GenerateAtomicUpdateKeep() string {
-	return PolkitRulePath + "\n"
-}
-
-// IsSystemServiceConfigured checks whether the system service is installed and controllable
-// either via the SUID deckhero-helper or via the legacy Polkit + OTA keep-list setup.
+// IsSystemServiceConfigured checks whether deckhero-clash.service is installed
+// and deckhero-rootctl has SUID root authorization to control it.
 func IsSystemServiceConfigured() bool {
 	if runtime.GOOS != "linux" {
 		return true
@@ -183,13 +157,7 @@ func IsSystemServiceConfigured() bool {
 	if _, err := os.Stat(SystemServicePath); err != nil {
 		return false
 	}
-	if helper.IsAuthorized() {
-		return true
-	}
-	if _, err := os.Stat(AtomicUpdateKeepPath); err != nil {
-		return false
-	}
-	return true
+	return rootctl.IsAuthorized()
 }
 
 // IsDesktopMode detects whether the app is running inside a desktop session with a Polkit auth agent
@@ -229,9 +197,8 @@ func HasUserPassword() bool {
 	return true
 }
 
-// SetupSystemService ensures deckhero-clash.service is installed.
-// Prefers the persistent SUID deckhero-helper (one-time Desktop Mode pkexec authorize if needed),
-// eliminating /etc/polkit-1 and /etc/atomic-update.conf.d maintenance across SteamOS OTA updates.
+// SetupSystemService ensures deckhero-clash.service is installed via deckhero-rootctl.
+// If deckhero-rootctl is not yet authorized, performs the one-time Desktop Mode SUID authorization first.
 func SetupSystemService() error {
 	if runtime.GOOS != "linux" {
 		return nil
@@ -250,14 +217,14 @@ func SetupSystemService() error {
 		return nil
 	}
 
-	if !helper.IsAuthorized() {
+	if !rootctl.IsAuthorized() {
 		if !IsDesktopMode() {
-			return fmt.Errorf("首次开启网络加速需先切换到桌面模式完成一次 Root 助手授权")
+			return fmt.Errorf("首次开启网络加速需先切换到桌面模式完成一次 Root 权限授权")
 		}
 		if !HasUserPassword() {
 			return fmt.Errorf("当前账户尚未设置密码，请先在桌面系统设置中设置密码后再授权")
 		}
-		if err := helper.Authorize(); err != nil {
+		if err := rootctl.Authorize(); err != nil {
 			return err
 		}
 	}
@@ -266,127 +233,77 @@ func SetupSystemService() error {
 	if err != nil {
 		return fmt.Errorf("获取用户主目录失败: %w", err)
 	}
-	if _, err := helper.Run("clash-setup", home); err != nil {
-		return err
-	}
-	return nil
+	_, err = rootctl.Run("clash-setup", home)
+	return err
 }
 
-// StartService starts the system-level deckhero-clash.service (passwordless once configured).
+// StartService starts the system-level deckhero-clash.service via deckhero-rootctl.
 func StartService() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
-	if helper.IsAuthorized() {
-		if _, err := os.Stat(SystemServicePath); err != nil {
-			if err := SetupSystemService(); err != nil {
-				return err
-			}
+	if !rootctl.IsAuthorized() {
+		return fmt.Errorf("Root 权限尚未授权，请先在桌面模式完成一次授权")
+	}
+	if _, err := os.Stat(SystemServicePath); err != nil {
+		if err := SetupSystemService(); err != nil {
+			return err
 		}
-		_, err := helper.Run("clash-start")
-		return err
 	}
-	if !IsSystemServiceConfigured() {
-		return fmt.Errorf("网络加速服务尚未完成首次授权")
-	}
-	if out, err := exec.Command("systemctl", "start", ServiceName).CombinedOutput(); err != nil {
-		return fmt.Errorf("启动服务失败: %v (%s)", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	_, err := rootctl.Run("clash-start")
+	return err
 }
 
-// StopService stops the system-level deckhero-clash.service.
+// StopService stops the system-level deckhero-clash.service via deckhero-rootctl.
 func StopService() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
-	if helper.IsAuthorized() {
-		_, err := helper.Run("clash-stop")
-		return err
-	}
-	if out, err := exec.Command("systemctl", "stop", ServiceName).CombinedOutput(); err != nil {
-		return fmt.Errorf("停止服务失败: %v (%s)", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	_, err := rootctl.Run("clash-stop")
+	return err
 }
 
-// RestartService restarts the system-level deckhero-clash.service.
+// RestartService restarts the system-level deckhero-clash.service via deckhero-rootctl.
 func RestartService() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
-	if helper.IsAuthorized() {
-		_, err := helper.Run("clash-restart")
-		return err
-	}
-	if out, err := exec.Command("systemctl", "restart", ServiceName).CombinedOutput(); err != nil {
-		return fmt.Errorf("重启服务失败: %v (%s)", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	_, err := rootctl.Run("clash-restart")
+	return err
 }
 
-// EnableService enables deckhero-clash.service for auto-start.
+// EnableService enables deckhero-clash.service for auto-start via deckhero-rootctl.
 func EnableService() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
-	if helper.IsAuthorized() {
-		_, err := helper.Run("clash-enable")
-		return err
-	}
-	if out, err := exec.Command("systemctl", "enable", ServiceName).CombinedOutput(); err != nil {
-		return fmt.Errorf("开启自启失败: %v (%s)", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	_, err := rootctl.Run("clash-enable")
+	return err
 }
 
-// DisableService disables deckhero-clash.service auto-start.
+// DisableService disables deckhero-clash.service auto-start via deckhero-rootctl.
 func DisableService() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
-	if helper.IsAuthorized() {
-		_, err := helper.Run("clash-disable")
-		return err
-	}
-	if out, err := exec.Command("systemctl", "disable", ServiceName).CombinedOutput(); err != nil {
-		return fmt.Errorf("取消自启失败: %v (%s)", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	_, err := rootctl.Run("clash-disable")
+	return err
 }
 
-// UninstallSystemService removes the system-level systemd unit and any legacy polkit/OTA files.
-// Uses deckhero-helper passwordlessly (even in Gaming Mode) when authorized; falls back to pkexec otherwise.
+// UninstallSystemService removes deckhero-clash.service (and any leftover legacy system files)
+// passwordlessly via deckhero-rootctl.
 func UninstallSystemService() error {
 	if runtime.GOOS != "linux" {
 		return nil
 	}
-	if helper.IsAuthorized() {
-		_, err := helper.Run("clash-uninstall")
-		return err
+	if !rootctl.IsAuthorized() {
+		if _, err := os.Stat(SystemServicePath); err != nil {
+			return nil // Nothing installed at system level
+		}
+		return fmt.Errorf("检测到系统级加速服务，请先在桌面模式授权 Root 权限后再卸载")
 	}
-	if !IsSystemServiceConfigured() {
-		return nil
-	}
-	if !IsDesktopMode() {
-		return fmt.Errorf("已启用网络加速服务，请先切换到桌面模式再点击卸载，以便彻底清理系统服务")
-	}
-
-	script := fmt.Sprintf(`set -e
-systemctl stop %s 2>/dev/null || true
-systemctl disable %s 2>/dev/null || true
-rm -f %s %s %s
-systemctl daemon-reload
-systemctl reset-failed 2>/dev/null || true
-`, ServiceName, ServiceName, SystemServicePath, PolkitRulePath, AtomicUpdateKeepPath)
-
-	if _, err := exec.LookPath("pkexec"); err != nil {
-		return fmt.Errorf("未找到 pkexec，请在桌面模式终端中手动清理系统服务")
-	}
-	if out, err := exec.Command("pkexec", "sh", "-c", script).CombinedOutput(); err != nil {
-		return fmt.Errorf("清理系统服务已取消或失败: %v (%s)", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	_, err := rootctl.Run("clash-uninstall")
+	return err
 }
 
 // UninstallAll performs a complete, zero-residue uninstall of DeckHero including configs and system service.
@@ -394,7 +311,7 @@ func UninstallAll(desktopEntryPath string) error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("卸载功能仅在 Linux/SteamOS 上可用")
 	}
-	// 1. Remove system-level service & polkit rules first (aborts cleanly if user cancels pkexec)
+	// 1. Remove system-level service via deckhero-rootctl first
 	if err := UninstallSystemService(); err != nil {
 		return err
 	}

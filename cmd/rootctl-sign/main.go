@@ -107,6 +107,6 @@ func readPubKeyHex(privPath string) (string, error) {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "Usage:")
-	fmt.Fprintln(os.Stderr, "  helper-sign keygen <private-key-path>")
-	fmt.Fprintln(os.Stderr, "  helper-sign sign <private-key-path> <binary-path> <out-sig-path>")
+	fmt.Fprintln(os.Stderr, "  rootctl-sign keygen <private-key-path>")
+	fmt.Fprintln(os.Stderr, "  rootctl-sign sign <private-key-path> <binary-path> <out-sig-path>")
 }

@@ -830,7 +830,7 @@ func (app *AppState) viewClashQR(c *ui.Context) {
 func (app *AppState) viewSettings(c *ui.Context) {
 	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(4, 0).Children(func() {
 		ui.Column(c).Width(680).Gap(14).Children(func() {
-			if runtime.GOOS == "linux" && app.clashConfigured && !app.isDesktopMode && !app.helperAuthorized {
+			if runtime.GOOS == "linux" && app.clashConfigured && !app.isDesktopMode && !app.rootctlAuthorized {
 				ui.Row(c).
 					Padding(12, 16).
 					Radius(12).
@@ -872,38 +872,38 @@ func (app *AppState) viewSettings(c *ui.Context) {
 						c.Toast(app.statusMsg)
 					}
 
-					// Row 1: Root 权限助手（SUID Root，一次授权永久免密，升级验签自动继承）
-					helperSub := "仅需在桌面模式授权一次，后续高级功能与版本升级自动继承免密权限"
-					helperPill := "一键授权"
-					helperBg := ui.RGBA(56, 189, 248, 0.18)
-					helperFg := ui.Hex("#7DD3FC")
-					if app.helperBusy {
-						helperPill = "授权中..."
-						helperBg = ui.RGBA(255, 255, 255, 0.08)
-						helperFg = ui.Hex("#CBD5E1")
-					} else if app.helperAuthorized {
-						helperSub = "已持久化 SUID Root 权限，游戏模式免密执行且免疫 SteamOS OTA 升级"
-						helperPill = "已授权"
-						helperBg = ui.RGBA(16, 185, 129, 0.18)
-						helperFg = ui.Hex("#34D399")
+					// Row 1: Root 权限管理（SUID Root 执行器 deckhero-rootctl，一次授权永久免密，升级验签自动继承）
+					rootSub := "仅需在桌面模式授权一次，后续所有高级功能与版本升级自动继承免密权限"
+					rootPill := "一键授权"
+					rootBg := ui.RGBA(56, 189, 248, 0.18)
+					rootFg := ui.Hex("#7DD3FC")
+					if app.rootctlBusy {
+						rootPill = "授权中..."
+						rootBg = ui.RGBA(255, 255, 255, 0.08)
+						rootFg = ui.Hex("#CBD5E1")
+					} else if app.rootctlAuthorized {
+						rootSub = "已持久化 SUID Root 权限，游戏模式免密执行且免疫 SteamOS OTA 升级"
+						rootPill = "已授权"
+						rootBg = ui.RGBA(16, 185, 129, 0.18)
+						rootFg = ui.Hex("#34D399")
 					} else if runtime.GOOS == "linux" && !app.isDesktopMode {
-						helperSub = "请切换到「桌面模式」点此完成一次授权，之后在游戏模式永久免密"
-						helperPill = "需桌面模式"
-						helperBg = ui.RGBA(245, 158, 11, 0.18)
-						helperFg = ui.Hex("#FCD34D")
+						rootSub = "请切换到「桌面模式」点此完成一次授权，之后在游戏模式永久免密"
+						rootPill = "需桌面模式"
+						rootBg = ui.RGBA(245, 158, 11, 0.18)
+						rootFg = ui.Hex("#FCD34D")
 					}
-					if renderListRow(c, "Root 权限助手", helperSub, app.settingsFocus == 1, func() {
+					if renderListRow(c, "Root 权限管理", rootSub, app.settingsFocus == 1, func() {
 						ui.Box(c).
-							Background(helperBg).
+							Background(rootBg).
 							Radius(999).
 							Padding(5, 14).
 							Children(func() {
-								ui.Text(c, helperPill).FontSize(12).Bold().TextColor(helperFg)
+								ui.Text(c, rootPill).FontSize(12).Bold().TextColor(rootFg)
 							})
 					}) {
 						app.settingsFocus = 1
 						app.confirmUninstall = false
-						app.triggerSettingsAuthorizeHelper()
+						app.triggerSettingsAuthorizeRootctl()
 					}
 
 					// Row 2: 版本号（连点 13 次解锁开发者选项）

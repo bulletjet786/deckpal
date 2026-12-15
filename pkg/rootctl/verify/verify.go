@@ -8,10 +8,10 @@ import (
 	"strings"
 )
 
-// HelperVersion is bumped whenever deckhero-helper gains new subcommands or fixes.
-const HelperVersion = "1"
+// Version is bumped whenever deckhero-rootctl gains new subcommands or fixes.
+const Version = "1"
 
-// PublicKeyHex is the Ed25519 public key used by deckhero-helper to verify
+// PublicKeyHex is the Ed25519 public key used by deckhero-rootctl to verify
 // signed self-upgrades. Only binaries signed by the matching private key can
 // inherit SUID root privileges.
 const PublicKeyHex = "5c3285c4f80e85c3f19b0f832b3fdd3c839d4ad0c6a9ace3a0b62d8b52de44c6"
