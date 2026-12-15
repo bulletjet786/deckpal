@@ -100,7 +100,7 @@ func ExtractAndSync() error {
 			}
 			defer os.Remove(tmpPath)
 
-			out, err := exec.Command(target, "self-upgrade", tmpPath, sigHex).CombinedOutput()
+			out, err := exec.Command(target, "self-upgrade", "--bin", tmpPath, "--sig", sigHex).CombinedOutput()
 			if err != nil {
 				return fmt.Errorf("deckhero-rootctl 验签自升级失败: %v (%s)", err, strings.TrimSpace(string(out)))
 			}

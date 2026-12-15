@@ -11,7 +11,7 @@ if [ ! -f "$KEY_PATH" ] && [ -f "$ROOT_DIR/.keys/helper-ed25519.key" ]; then
 fi
 if [ ! -f "$KEY_PATH" ]; then
   echo "ERROR: signing key not found at $KEY_PATH" >&2
-  echo "Run: go run ./cmd/rootctl-sign keygen $KEY_PATH" >&2
+  echo "Run: go run ./cmd/rootctl-sign keygen --out $KEY_PATH" >&2
   exit 1
 fi
 
@@ -23,7 +23,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$T
 
 echo "[2/3] Signing & compressing deckhero-rootctl..."
 mkdir -p pkg/rootctl/assets
-go run ./cmd/rootctl-sign sign "$KEY_PATH" "$TMP_BIN" pkg/rootctl/assets/rootctl.sig
+go run ./cmd/rootctl-sign sign --key "$KEY_PATH" --in "$TMP_BIN" --out pkg/rootctl/assets/rootctl.sig
 gzip -9 -c "$TMP_BIN" > pkg/rootctl/assets/rootctl.gz
 
 echo "[3/3] Building deckhero-linux (linux/amd64)..."

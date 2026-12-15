@@ -12,6 +12,8 @@ import (
 	"syscall"
 
 	"deckhero/pkg/rootctl/verify"
+
+	"github.com/spf13/cobra"
 )
 
 const (
@@ -23,65 +25,126 @@ const (
 )
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "deckhero-rootctl: missing subcommand")
-		os.Exit(2)
-	}
-
-	subcmd := os.Args[1]
-	switch subcmd {
-	case "version":
-		fmt.Println(verify.Version)
-		return
-	case "status":
-		if os.Geteuid() == 0 {
-			fmt.Println("authorized")
-		} else {
-			fmt.Println("unauthorized")
-		}
-		return
-	}
-
-	// All remaining subcommands require SUID root privileges.
-	if err := escalateToRoot(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	rootCmd := newRootCmd()
+	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
 	}
+}
 
-	var err error
-	switch subcmd {
-	case "clash-setup":
-		if len(os.Args) != 3 {
-			err = fmt.Errorf("usage: deckhero-rootctl clash-setup <user-home>")
-		} else {
-			err = cmdClashSetup(os.Args[2])
-		}
-	case "clash-start":
-		err = runSystemctl("start", clashServiceName)
-	case "clash-stop":
-		err = runSystemctl("stop", clashServiceName)
-	case "clash-restart":
-		err = runSystemctl("restart", clashServiceName)
-	case "clash-enable":
-		err = runSystemctl("enable", clashServiceName)
-	case "clash-disable":
-		err = runSystemctl("disable", clashServiceName)
-	case "clash-uninstall":
-		err = cmdClashUninstall()
-	case "self-upgrade":
-		if len(os.Args) != 4 {
-			err = fmt.Errorf("usage: deckhero-rootctl self-upgrade <new-binary-path> <sig-hex>")
-		} else {
-			err = cmdSelfUpgrade(os.Args[2], os.Args[3])
-		}
-	default:
-		err = fmt.Errorf("unknown subcommand: %s", subcmd)
+func newRootCmd() *cobra.Command {
+	rootCmd := &cobra.Command{
+		Use:           "deckhero-rootctl",
+		Short:         "DeckHero SUID root privilege executor",
+		SilenceUsage:  true,
+		SilenceErrors: false,
 	}
 
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	rootCmd.AddCommand(
+		newVersionCmd(),
+		newStatusCmd(),
+		newClashCmd(),
+		newSelfUpgradeCmd(),
+	)
+
+	return rootCmd
+}
+
+func newVersionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print deckhero-rootctl version",
+		Args:  cobra.NoArgs,
+		Run: func(cmd *cobra.Command, args []string) {
+			fmt.Println(verify.Version)
+		},
 	}
+}
+
+func newStatusCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "status",
+		Short: "Check whether SUID root authorization is active",
+		Args:  cobra.NoArgs,
+		Run: func(cmd *cobra.Command, args []string) {
+			if os.Geteuid() == 0 {
+				fmt.Println("authorized")
+			} else {
+				fmt.Println("unauthorized")
+			}
+		},
+	}
+}
+
+func newClashCmd() *cobra.Command {
+	clashCmd := &cobra.Command{
+		Use:   "clash",
+		Short: "Manage system-level deckhero-clash.service",
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			return escalateToRoot()
+		},
+	}
+
+	var userHome string
+	setupCmd := &cobra.Command{
+		Use:   "setup",
+		Short: "Install or update deckhero-clash.service systemd unit",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return cmdClashSetup(userHome)
+		},
+	}
+	setupCmd.Flags().StringVar(&userHome, "home", "", "Absolute path to user home directory (e.g. /home/deck)")
+	_ = setupCmd.MarkFlagRequired("home")
+
+	clashCmd.AddCommand(
+		setupCmd,
+		newSystemctlSubcmd("start", "Start deckhero-clash.service"),
+		newSystemctlSubcmd("stop", "Stop deckhero-clash.service"),
+		newSystemctlSubcmd("restart", "Restart deckhero-clash.service"),
+		newSystemctlSubcmd("enable", "Enable deckhero-clash.service on boot"),
+		newSystemctlSubcmd("disable", "Disable deckhero-clash.service on boot"),
+		&cobra.Command{
+			Use:   "uninstall",
+			Short: "Stop, disable, and remove deckhero-clash.service",
+			Args:  cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				return cmdClashUninstall()
+			},
+		},
+	)
+
+	return clashCmd
+}
+
+func newSystemctlSubcmd(action, short string) *cobra.Command {
+	return &cobra.Command{
+		Use:   action,
+		Short: short,
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runSystemctl(action, clashServiceName)
+		},
+	}
+}
+
+func newSelfUpgradeCmd() *cobra.Command {
+	var binPath, sigHex string
+	cmd := &cobra.Command{
+		Use:   "self-upgrade",
+		Short: "Verify Ed25519 signature and atomically replace deckhero-rootctl with SUID root",
+		Args:  cobra.NoArgs,
+		PreRunE: func(cmd *cobra.Command, args []string) error {
+			return escalateToRoot()
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return cmdSelfUpgrade(binPath, sigHex)
+		},
+	}
+	cmd.Flags().StringVar(&binPath, "bin", "", "Path to candidate new deckhero-rootctl binary")
+	cmd.Flags().StringVar(&sigHex, "sig", "", "Hex-encoded Ed25519 signature of candidate binary")
+	_ = cmd.MarkFlagRequired("bin")
+	_ = cmd.MarkFlagRequired("sig")
+	return cmd
 }
 
 func escalateToRoot() error {
@@ -111,7 +174,6 @@ func validateUserHome(userHome string) (string, error) {
 	if !filepath.IsAbs(cleaned) || !strings.HasPrefix(cleaned, "/home/") || cleaned == "/home" {
 		return "", fmt.Errorf("invalid user home path: %q", userHome)
 	}
-	// Ensure single level under /home/<user> to prevent arbitrary path injection.
 	rel := strings.TrimPrefix(cleaned, "/home/")
 	if rel == "" || strings.Contains(rel, "/") || strings.Contains(rel, "..") {
 		return "", fmt.Errorf("invalid user home path: %q", userHome)
@@ -175,13 +237,13 @@ func cmdClashUninstall() error {
 	return nil
 }
 
-// cmdSelfUpgrade verifies the new helper binary with the embedded Ed25519 public key
+// cmdSelfUpgrade verifies the new binary with the embedded Ed25519 public key
 // in memory (preventing TOCTOU swaps), writes it to a root-owned temp file, sets
 // ownership root:root and mode 04755 (SUID root), and atomically replaces itself.
 func cmdSelfUpgrade(newBinPath, sigHex string) error {
 	f, err := os.Open(newBinPath)
 	if err != nil {
-		return fmt.Errorf("open candidate helper: %w", err)
+		return fmt.Errorf("open candidate binary: %w", err)
 	}
 	defer f.Close()
 
@@ -220,14 +282,14 @@ func cmdSelfUpgrade(newBinPath, sigHex string) error {
 
 	if _, err := tmpFile.Write(data); err != nil {
 		_ = tmpFile.Close()
-		return fmt.Errorf("write verified helper: %w", err)
+		return fmt.Errorf("write verified binary: %w", err)
 	}
 	if err := tmpFile.Sync(); err != nil {
 		_ = tmpFile.Close()
-		return fmt.Errorf("sync verified helper: %w", err)
+		return fmt.Errorf("sync verified binary: %w", err)
 	}
 	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("close verified helper: %w", err)
+		return fmt.Errorf("close verified binary: %w", err)
 	}
 
 	// Order is critical: chown MUST precede chmod 04755 because Linux clears SUID on chown.

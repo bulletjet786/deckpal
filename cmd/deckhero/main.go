@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/plugins/game/gamepad"
 	"github.com/egoist/mygo/plugins/preferences"
 	"github.com/egoist/mygo/ui"
+	"github.com/spf13/cobra"
 )
 
 const AppVersion = "v0.1.0"
@@ -953,55 +954,98 @@ func (app *AppState) navigateGame(offset int) {
 // ----------------- 程序入口 -----------------
 
 func main() {
+	rootCmd := newRootCmd()
+	if err := rootCmd.Execute(); err != nil {
+		os.Exit(1)
+	}
+}
+
+func newRootCmd() *cobra.Command {
+	rootCmd := &cobra.Command{
+		Use:   "deckhero",
+		Short: "DeckHero - Steam Deck Native Toolbox",
+		// Allow Steam launch wrappers to pass extra flags without blocking GUI startup.
+		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
+		SilenceUsage:       true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runGUI()
+		},
+	}
+
+	rootCmd.AddCommand(
+		&cobra.Command{
+			Use:   "version",
+			Short: "Print DeckHero version",
+			Args:  cobra.NoArgs,
+			Run: func(cmd *cobra.Command, args []string) {
+				fmt.Println(AppVersion)
+			},
+		},
+		&cobra.Command{
+			Use:   "extract",
+			Short: "Extract embedded mihomo & webui assets",
+			Args:  cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				log.Println("[DeckHero] Extracting embedded assets...")
+				if err := clash.ExtractAssets(); err != nil {
+					return fmt.Errorf("extract failed: %w", err)
+				}
+				log.Println("[DeckHero] Assets extracted successfully!")
+				return nil
+			},
+		},
+		&cobra.Command{
+			Use:   "authorize",
+			Short: "One-time SUID root authorization for deckhero-rootctl",
+			Args:  cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				log.Println("[DeckHero] Authorizing SUID rootctl...")
+				if err := rootctl.Authorize(); err != nil {
+					return fmt.Errorf("rootctl authorization failed: %w", err)
+				}
+				log.Println("[DeckHero] SUID rootctl authorized successfully!")
+				return nil
+			},
+		},
+		&cobra.Command{
+			Use:   "setup-service",
+			Short: "Install deckhero-clash.service via deckhero-rootctl",
+			Args:  cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				log.Println("[DeckHero] Setting up system clash service via rootctl...")
+				if err := clash.SetupSystemService(); err != nil {
+					return fmt.Errorf("setup failed: %w", err)
+				}
+				log.Println("[DeckHero] System clash service configured successfully!")
+				return nil
+			},
+		},
+		&cobra.Command{
+			Use:   "add-to-steam",
+			Short: "Add DeckHero as a Non-Steam Game via steamos-add-to-steam",
+			Args:  cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				exePath, err := os.Executable()
+				if err != nil {
+					return fmt.Errorf("failed to locate executable: %w", err)
+				}
+				if err := steam.AddToSteam(exePath); err != nil {
+					return fmt.Errorf("failed to add to Steam: %w", err)
+				}
+				log.Println("[DeckHero] Added DeckHero to Steam via steamos-add-to-steam!")
+				return nil
+			},
+		},
+	)
+
+	return rootCmd
+}
+
+func runGUI() error {
 	// 防止 SteamOS 游戏模式注入 GTK_IM_MODULE=Steam 后，mygo 窗口首次获焦即触发
 	// gtk_im_context_focus_in 导致一打开应用就弹出虚拟键盘/输入法框。
 	if runtime.GOOS == "linux" {
 		_ = os.Setenv("GTK_IM_MODULE", "gtk-im-context-simple")
-	}
-
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "--extract":
-			log.Println("[DeckHero] Extracting embedded assets...")
-			if err := clash.ExtractAssets(); err != nil {
-				log.Fatalf("[DeckHero] Extract failed: %v", err)
-			}
-			log.Println("[DeckHero] Assets extracted successfully!")
-			return
-		case "--authorize-rootctl":
-			log.Println("[DeckHero] Authorizing SUID rootctl...")
-			if err := rootctl.Authorize(); err != nil {
-				log.Fatalf("[DeckHero] rootctl authorization failed: %v", err)
-			}
-			log.Println("[DeckHero] SUID rootctl authorized successfully!")
-			return
-		case "--setup-service":
-			log.Println("[DeckHero] Setting up system clash service via rootctl...")
-			if err := clash.SetupSystemService(); err != nil {
-				log.Fatalf("[DeckHero] Setup failed: %v", err)
-			}
-			log.Println("[DeckHero] System clash service configured successfully!")
-			return
-		case "--add-to-steam":
-			exePath, err := os.Executable()
-			if err != nil {
-				log.Fatalf("[DeckHero] Failed to locate executable: %v", err)
-			}
-			if err := steam.AddToSteam(exePath); err != nil {
-				log.Fatalf("[DeckHero] Failed to add to Steam: %v", err)
-			}
-			log.Println("[DeckHero] Added DeckHero to Steam via steamos-add-to-steam!")
-			return
-		case "-h", "--help":
-			fmt.Println("DeckHero - Steam Deck Native Toolbox")
-			fmt.Println("Usage:")
-			fmt.Println("  deckhero                 Launch native GUI")
-			fmt.Println("  deckhero --extract           Extract embedded mihomo & webui assets")
-			fmt.Println("  deckhero --authorize-rootctl One-time SUID root authorization for deckhero-rootctl")
-			fmt.Println("  deckhero --setup-service     Install deckhero-clash.service via deckhero-rootctl")
-			fmt.Println("  deckhero --add-to-steam      Add DeckHero as a Non-Steam Game via steamos-add-to-steam")
-			return
-		}
 	}
 
 	log.Println("[DeckHero] Initializing app state with Clash support...")
@@ -1028,7 +1072,8 @@ func main() {
 
 	log.Println("[DeckHero] Entering App.Run()...")
 	if err := mygo.App.Run(); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	log.Println("[DeckHero] App.Run() returned cleanly")
+	return nil
 }

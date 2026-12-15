@@ -233,7 +233,7 @@ func SetupSystemService() error {
 	if err != nil {
 		return fmt.Errorf("获取用户主目录失败: %w", err)
 	}
-	_, err = rootctl.Run("clash-setup", home)
+	_, err = rootctl.Run("clash", "setup", "--home", home)
 	return err
 }
 
@@ -250,7 +250,7 @@ func StartService() error {
 			return err
 		}
 	}
-	_, err := rootctl.Run("clash-start")
+	_, err := rootctl.Run("clash", "start")
 	return err
 }
 
@@ -259,7 +259,7 @@ func StopService() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
-	_, err := rootctl.Run("clash-stop")
+	_, err := rootctl.Run("clash", "stop")
 	return err
 }
 
@@ -268,7 +268,7 @@ func RestartService() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
-	_, err := rootctl.Run("clash-restart")
+	_, err := rootctl.Run("clash", "restart")
 	return err
 }
 
@@ -277,7 +277,7 @@ func EnableService() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
-	_, err := rootctl.Run("clash-enable")
+	_, err := rootctl.Run("clash", "enable")
 	return err
 }
 
@@ -286,7 +286,7 @@ func DisableService() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("systemd 仅在 Linux/SteamOS 上可用")
 	}
-	_, err := rootctl.Run("clash-disable")
+	_, err := rootctl.Run("clash", "disable")
 	return err
 }
 
@@ -302,7 +302,7 @@ func UninstallSystemService() error {
 		}
 		return fmt.Errorf("检测到系统级加速服务，请先在桌面模式授权 Root 权限后再卸载")
 	}
-	_, err := rootctl.Run("clash-uninstall")
+	_, err := rootctl.Run("clash", "uninstall")
 	return err
 }
 
