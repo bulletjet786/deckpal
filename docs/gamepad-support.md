@@ -56,15 +56,6 @@ MyGo 的 `gamepad` 模块遵循了其整体架构的“纯 Go、无 CGO 依赖�
 +-------------------------------------------------------------+
 ```
 
-### 模式 B：双重兜底（Steam Input 键盘映射）
-Steam Deck 的系统层 Steam Input 默认带有全局配置（如默认把 A 映射为 `Enter`/`Space`，B 映射为 `Esc`）。
-通过在 `mygo/ui` 中注册对应的全局键盘快捷键监听：
-```go
-c.OnShortcut(0, ui.KeySpace, func() { app.roll() })
-c.OnShortcut(0, ui.KeyEnter, func() { app.launch() })
-```
-无论玩家在 SteamOS 中选用“纯手柄”模式还是“键鼠模拟”模式，都能获得 100% 可用的控制体验。
-
 ---
 
 ## 3. DeckHero 专属手柄键位设计
@@ -161,7 +152,5 @@ func (app *AppState) startGamepadWatcher(win *mygo.Window) {
 
 1. **设备权限 (`/dev/input/event*`)**：
    - 在 SteamOS 下，当前桌面的普通用户 `deck` 由 `systemd-logind` 自动赋予 `uaccess` 权限，**无需 root 权限**即可直接读取手柄输入。
-2. **Steam Input 冲突避免**：
-   - 当以非 Steam 游戏（Non-Steam Game）形式运行时，建议在 Steam 客户端的控制器设置中，将布局设为官方 **“Gamepad”（标准手柄）** 模板，以保证 `evdev` 直接接收原生摇杆与按键信号。
-3. **断连与重连（Hotplug）**：
+2. **断连与重连（Hotplug）**：
    - `gamepad.Pads()` 内部自带 1 秒周期的设备动态扫描，当掌机休眠唤醒或外接蓝牙手柄时，能够自动重连与识别。

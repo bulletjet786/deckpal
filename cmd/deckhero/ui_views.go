@@ -121,18 +121,6 @@ func renderListRow(c *ui.Context, title, subtitle string, focused bool, rightFn 
 func (app *AppState) view(c *ui.Context) {
 	c.SetTheme(ui.DarkTheme())
 
-	// 键盘快捷键监听
-	c.OnShortcut(0, ui.KeySpace, func() {
-		if app.currentTab == TabRoulette {
-			app.roll()
-		}
-	})
-	c.OnShortcut(0, ui.KeyEnter, func() {
-		if app.currentTab == TabRoulette {
-			app.launch()
-		}
-	})
-
 	// 背景氛围光晕：随当前页面柔和变化
 	glowCenter := ui.Point{X: 0.50, Y: 0.44}
 	glowStops := []ui.GradientStop{
