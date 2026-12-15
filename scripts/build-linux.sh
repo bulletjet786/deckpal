@@ -26,7 +26,7 @@ mkdir -p pkg/rootctl/assets
 go run ./cmd/rootctl-sign sign --key "$KEY_PATH" --in "$TMP_BIN" --out pkg/rootctl/assets/rootctl.sig
 gzip -9 -c "$TMP_BIN" > pkg/rootctl/assets/rootctl.gz
 
-echo "[3/3] Building deckhero-linux (linux/amd64)..."
-GOOS=linux GOARCH=amd64 go build -o deckhero-linux ./cmd/deckhero
+echo "[3/3] Building deckhero-linux (linux/amd64, with embedded rootctl)..."
+GOOS=linux GOARCH=amd64 go build -tags embed_rootctl -o deckhero-linux ./cmd/deckhero
 
 ls -lh pkg/rootctl/assets/rootctl.gz pkg/rootctl/assets/rootctl.sig deckhero-linux

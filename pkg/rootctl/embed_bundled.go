@@ -1,3 +1,5 @@
+//go:build embed_rootctl
+
 package rootctl
 
 import (

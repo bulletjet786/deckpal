@@ -11,3 +11,7 @@
 
 # Local signing keys (NEVER commit)
 .keys/
+
+# Build-time generated embedded rootctl artifacts (produced by scripts/build-linux.sh)
+pkg/rootctl/assets/rootctl.gz
+pkg/rootctl/assets/rootctl.sig
