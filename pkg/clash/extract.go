@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// ExtractAssets unpacks the embedded Mihomo binary and WebUI assets to ~/.local/share/deckhero.
+// ExtractAssets unpacks the embedded Mihomo binary and WebUI assets to ~/.local/share/deckpal.
 // On macOS or platforms without embedded assets, this function is a no-op.
 func ExtractAssets() error {
 	if !HasEmbeddedAssets {
@@ -19,7 +19,7 @@ func ExtractAssets() error {
 	}
 
 	if err := EnsureDirectories(); err != nil {
-		return fmt.Errorf("failed to prepare deckhero directories: %w", err)
+		return fmt.Errorf("failed to prepare deckpal directories: %w", err)
 	}
 
 	// 1. Extract Mihomo binary

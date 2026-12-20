@@ -8,45 +8,45 @@ import (
 	"path/filepath"
 	"strings"
 
-	"deckhero/pkg/rootctl"
+	"deckpal/pkg/rootctl"
 )
 
 const (
-	ServiceName       = "deckhero-clash.service"
-	SystemServicePath = "/etc/systemd/system/deckhero-clash.service"
+	ServiceName       = "deckpal-clash.service"
+	SystemServicePath = "/etc/systemd/system/deckpal-clash.service"
 )
 
 // Default paths for SteamOS / Linux.
-func GetDeckHeroDir() string {
+func GetDeckPalDir() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "share", "deckhero")
+	return filepath.Join(home, ".local", "share", "deckpal")
 }
 
 func GetMihomoBinPath() string {
-	return filepath.Join(GetDeckHeroDir(), "bin", "mihomo")
+	return filepath.Join(GetDeckPalDir(), "bin", "mihomo")
 }
 
 func GetWebUIDir() string {
 	return filepath.Join(GetConfigDir(), "ui")
 }
 
-func GetDeckHeroConfigDir() string {
+func GetDeckPalConfigDir() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "deckhero")
+	return filepath.Join(home, ".config", "deckpal")
 }
 
 func GetConfigDir() string {
-	return filepath.Join(GetDeckHeroConfigDir(), "clash")
+	return filepath.Join(GetDeckPalConfigDir(), "clash")
 }
 
 func GetConfigPath() string {
 	return filepath.Join(GetConfigDir(), "config.yaml")
 }
 
-// EnsureDirectories creates required directories in ~/.local/share/deckhero and ~/.config/deckhero/clash.
+// EnsureDirectories creates required directories in ~/.local/share/deckpal and ~/.config/deckpal/clash.
 func EnsureDirectories() error {
 	dirs := []string{
-		filepath.Join(GetDeckHeroDir(), "bin"),
+		filepath.Join(GetDeckPalDir(), "bin"),
 		GetWebUIDir(),
 		GetConfigDir(),
 	}
@@ -124,7 +124,7 @@ func EnsureDefaultConfig() error {
 // Uses explicit absolute paths because User=root would expand %h to /root.
 func GenerateServiceUnitContent() string {
 	return fmt.Sprintf(`[Unit]
-Description=DeckHero Mihomo (Clash.Meta) Daemon
+Description=DeckPal Mihomo (Clash.Meta) Daemon
 After=network-online.target
 Wants=network-online.target
 
@@ -147,8 +147,8 @@ WantedBy=multi-user.target
 `, GetConfigDir(), GetMihomoBinPath(), GetConfigDir())
 }
 
-// IsSystemServiceConfigured checks whether deckhero-clash.service is installed
-// and deckhero-rootctl has SUID root authorization to control it.
+// IsSystemServiceConfigured checks whether deckpal-clash.service is installed
+// and deckpal-rootctl has SUID root authorization to control it.
 func IsSystemServiceConfigured() bool {
 	if _, err := os.Stat(SystemServicePath); err != nil {
 		return false
@@ -187,8 +187,8 @@ func HasUserPassword() bool {
 	return true
 }
 
-// SetupSystemService ensures deckhero-clash.service is installed via deckhero-rootctl.
-// If deckhero-rootctl is not yet authorized, performs the one-time Desktop Mode SUID authorization first.
+// SetupSystemService ensures deckpal-clash.service is installed via deckpal-rootctl.
+// If deckpal-rootctl is not yet authorized, performs the one-time Desktop Mode SUID authorization first.
 func SetupSystemService() error {
 	if err := EnsureDirectories(); err != nil {
 		return err
@@ -224,7 +224,7 @@ func SetupSystemService() error {
 	return err
 }
 
-// StartService starts the system-level deckhero-clash.service via deckhero-rootctl.
+// StartService starts the system-level deckpal-clash.service via deckpal-rootctl.
 func StartService() error {
 	if !rootctl.IsAuthorized() {
 		return fmt.Errorf("Root 权限尚未授权，请先在桌面模式完成一次授权")
@@ -238,32 +238,32 @@ func StartService() error {
 	return err
 }
 
-// StopService stops the system-level deckhero-clash.service via deckhero-rootctl.
+// StopService stops the system-level deckpal-clash.service via deckpal-rootctl.
 func StopService() error {
 	_, err := rootctl.Run("clash", "stop")
 	return err
 }
 
-// RestartService restarts the system-level deckhero-clash.service via deckhero-rootctl.
+// RestartService restarts the system-level deckpal-clash.service via deckpal-rootctl.
 func RestartService() error {
 	_, err := rootctl.Run("clash", "restart")
 	return err
 }
 
-// EnableService enables deckhero-clash.service for auto-start via deckhero-rootctl.
+// EnableService enables deckpal-clash.service for auto-start via deckpal-rootctl.
 func EnableService() error {
 	_, err := rootctl.Run("clash", "enable")
 	return err
 }
 
-// DisableService disables deckhero-clash.service auto-start via deckhero-rootctl.
+// DisableService disables deckpal-clash.service auto-start via deckpal-rootctl.
 func DisableService() error {
 	_, err := rootctl.Run("clash", "disable")
 	return err
 }
 
-// UninstallSystemService removes deckhero-clash.service (and any leftover legacy system files)
-// passwordlessly via deckhero-rootctl.
+// UninstallSystemService removes deckpal-clash.service (and any leftover legacy system files)
+// passwordlessly via deckpal-rootctl.
 func UninstallSystemService() error {
 	if !rootctl.IsAuthorized() {
 		if _, err := os.Stat(SystemServicePath); err != nil {
@@ -275,22 +275,22 @@ func UninstallSystemService() error {
 	return err
 }
 
-// UninstallAll performs a complete, zero-residue uninstall of DeckHero including configs and system service.
+// UninstallAll performs a complete, zero-residue uninstall of DeckPal including configs and system service.
 func UninstallAll(desktopEntryPath string) error {
-	// 1. Remove system-level service via deckhero-rootctl first
+	// 1. Remove system-level service via deckpal-rootctl first
 	if err := UninstallSystemService(); err != nil {
 		return err
 	}
-	// 2. Remove desktop entry, entire ~/.config/deckhero, and ~/.local/share/deckhero (including self binary)
+	// 2. Remove desktop entry, entire ~/.config/deckpal, and ~/.local/share/deckpal (including self binary)
 	if desktopEntryPath != "" {
 		_ = os.Remove(desktopEntryPath)
 	}
-	_ = os.RemoveAll(GetDeckHeroConfigDir())
-	_ = os.RemoveAll(GetDeckHeroDir())
+	_ = os.RemoveAll(GetDeckPalConfigDir())
+	_ = os.RemoveAll(GetDeckPalDir())
 	return nil
 }
 
-// IsServiceActive checks if deckhero-clash.service is currently active.
+// IsServiceActive checks if deckpal-clash.service is currently active.
 func IsServiceActive() bool {
 	if out, err := exec.Command("systemctl", "is-active", ServiceName).Output(); err == nil {
 		if strings.TrimSpace(string(out)) == "active" {
@@ -304,7 +304,7 @@ func IsServiceActive() bool {
 	return false
 }
 
-// IsServiceEnabled checks if deckhero-clash.service is enabled for auto-start.
+// IsServiceEnabled checks if deckpal-clash.service is enabled for auto-start.
 func IsServiceEnabled() bool {
 	if out, err := exec.Command("systemctl", "is-enabled", ServiceName).Output(); err == nil {
 		return strings.TrimSpace(string(out)) == "enabled"

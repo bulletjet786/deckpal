@@ -15,7 +15,7 @@ import (
 func main() {
 	rootCmd := &cobra.Command{
 		Use:          "rootctl-sign",
-		Short:        "Ed25519 keygen and signing utility for deckhero-rootctl",
+		Short:        "Ed25519 keygen and signing utility for deckpal-rootctl",
 		SilenceUsage: true,
 	}
 
@@ -64,7 +64,7 @@ func newSignCmd() *cobra.Command {
 	var keyPath, binPath, sigPath string
 	cmd := &cobra.Command{
 		Use:   "sign",
-		Short: "Sign a deckhero-rootctl binary with an Ed25519 private key",
+		Short: "Sign a deckpal-rootctl binary with an Ed25519 private key",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			priv, err := readPrivKey(keyPath)

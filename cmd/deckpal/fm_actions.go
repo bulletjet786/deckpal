@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"deckhero/pkg/files"
-	"deckhero/pkg/steam"
+	"deckpal/pkg/files"
+	"deckpal/pkg/steam"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/preferences"

@@ -87,7 +87,7 @@ func FetchRemoteSubscription(subURL string) (string, error) {
 }
 
 // MergeSubscriptionConfig normalizes a fetched Clash/Mihomo subscription YAML so it always
-// preserves DeckHero's local controller, MetaCubeXD WebUI ("ui"), and SteamOS TUN settings.
+// preserves DeckPal's local controller, MetaCubeXD WebUI ("ui"), and SteamOS TUN settings.
 func MergeSubscriptionConfig(rawYAML string) (string, error) {
 	trimmed := strings.TrimSpace(rawYAML)
 	if trimmed == "" {
@@ -103,7 +103,7 @@ func MergeSubscriptionConfig(rawYAML string) (string, error) {
 	hasDNS := false
 
 	for _, line := range lines {
-		// Skip top-level keys that DeckHero manages directly
+		// Skip top-level keys that DeckPal manages directly
 		if strings.HasPrefix(line, "mixed-port:") ||
 			strings.HasPrefix(line, "external-controller:") ||
 			strings.HasPrefix(line, "secret:") ||
@@ -120,7 +120,7 @@ func MergeSubscriptionConfig(rawYAML string) (string, error) {
 	}
 
 	var header strings.Builder
-	header.WriteString("# Managed by DeckHero (merged with user subscription)\n")
+	header.WriteString("# Managed by DeckPal (merged with user subscription)\n")
 	header.WriteString("mixed-port: 7890\n")
 	header.WriteString("external-controller: 127.0.0.1:9090\n")
 	header.WriteString("secret: \"\"\n")

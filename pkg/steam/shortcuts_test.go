@@ -6,7 +6,7 @@ import (
 )
 
 func TestBuildAddNonSteamGameURL(t *testing.T) {
-	got := BuildAddNonSteamGameURL("/home/deck/.local/share/applications/deckhero.desktop")
+	got := BuildAddNonSteamGameURL("/home/deck/.local/share/applications/deckpal.desktop")
 	if !strings.HasPrefix(got, "steam://addnonsteamgame/") {
 		t.Fatalf("unexpected prefix: %s", got)
 	}

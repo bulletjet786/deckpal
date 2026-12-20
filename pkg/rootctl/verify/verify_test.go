@@ -14,7 +14,7 @@ func TestVerifyBinarySignatureWithKey(t *testing.T) {
 	}
 	pubHex := hex.EncodeToString(pub)
 
-	payload := []byte("ELF-fake-deckhero-helper-binary-v1")
+	payload := []byte("ELF-fake-deckpal-helper-binary-v1")
 	sigHex := hex.EncodeToString(ed25519.Sign(priv, payload))
 
 	if err := VerifyBinarySignatureWithKey(payload, sigHex, pubHex); err != nil {

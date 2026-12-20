@@ -78,10 +78,10 @@ proxies:
 		t.Fatalf("MergeSubscriptionConfig failed: %v", err)
 	}
 	if !strings.Contains(merged, "external-controller: 127.0.0.1:9090") {
-		t.Error("expected DeckHero external-controller")
+		t.Error("expected DeckPal external-controller")
 	}
 	if !strings.Contains(merged, `external-ui: "ui"`) {
-		t.Error("expected DeckHero external-ui")
+		t.Error("expected DeckPal external-ui")
 	}
 	if !strings.Contains(merged, "tun:") {
 		t.Error("expected TUN block injected when missing")

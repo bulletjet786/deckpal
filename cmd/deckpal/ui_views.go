@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"deckhero/pkg/clash"
-	"deckhero/pkg/files"
-	"deckhero/pkg/steam"
+	"deckpal/pkg/clash"
+	"deckpal/pkg/files"
+	"deckpal/pkg/steam"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -169,7 +169,7 @@ func (app *AppState) view(c *ui.Context) {
 								Angle: 180,
 							}).
 							Shadow(0, 0, 14, 0, ui.RGBA(56, 189, 248, 0.55))
-						ui.Text(c, "DeckHero").FontSize(20).Bold().TextColor(ui.Hex("#F8FAFC"))
+						ui.Text(c, "Deck 搭子").FontSize(20).Bold().TextColor(ui.Hex("#F8FAFC"))
 					})
 
 					ui.Spacer(c)
@@ -493,7 +493,7 @@ func (app *AppState) viewRoulette(c *ui.Context) {
 				Border(1, ui.RGBA(255, 255, 255, 0.09)).
 				Children(func() {
 					ui.Text(c, "未检测到已安装的 Steam 游戏").FontSize(22).Bold().TextColor(ui.Hex("#F8FAFC"))
-					ui.Text(c, "请先在 Steam 中安装游戏后重新打开 DeckHero").
+					ui.Text(c, "请先在 Steam 中安装游戏后重新打开 Deck 搭子").
 						FontSize(14).
 						TextColor(ui.Hex("#94A3B8"))
 				})
@@ -519,7 +519,7 @@ func (app *AppState) viewClash(c *ui.Context) {
 						Background(ui.RGBA(245, 158, 11, 0.12)).
 						Border(1, ui.RGBA(245, 158, 11, 0.34)).
 						Children(func() {
-							ui.Text(c, "首次开启网络加速：请先切换到「桌面模式」打开 DeckHero 完成一次授权，之后在游戏模式即可永久免密启停。").
+							ui.Text(c, "首次开启网络加速：请先切换到「桌面模式」打开 Deck 搭子完成一次授权，之后在游戏模式即可永久免密启停。").
 								FontSize(12).TextColor(ui.Hex("#FCD34D"))
 						})
 				} else if !app.hasUserPassword {
@@ -847,7 +847,7 @@ func (app *AppState) viewSettings(c *ui.Context) {
 						c.Toast(app.statusMsg)
 					}
 
-					// Row 1: Root 权限管理（SUID Root 执行器 deckhero-rootctl，一次授权永久免密，升级验签自动继承）
+					// Row 1: Root 权限管理（SUID Root 执行器 deckpal-rootctl，一次授权永久免密，升级验签自动继承）
 					rootSub := "仅需在桌面模式授权一次，后续所有高级功能与版本升级自动继承免密权限"
 					rootPill := "一键授权"
 					rootBg := ui.RGBA(56, 189, 248, 0.18)
@@ -882,7 +882,7 @@ func (app *AppState) viewSettings(c *ui.Context) {
 					}
 
 					// Row 2: 版本号（连点 13 次解锁开发者选项）
-					if renderListRow(c, "版本号", "DeckHero 当前应用版本", app.settingsFocus == 2, func() {
+					if renderListRow(c, "版本号", "Deck 搭子当前应用版本", app.settingsFocus == 2, func() {
 						ui.Box(c).
 							Background(ui.RGBA(255, 255, 255, 0.07)).
 							Border(1, ui.RGBA(255, 255, 255, 0.10)).
@@ -938,13 +938,13 @@ func (app *AppState) viewSettings(c *ui.Context) {
 						ui.Text(c, "危险区").FontSize(12).Bold().TextColor(ui.Hex("#F87171"))
 					})
 
-					unTitle := "卸载 DeckHero"
-					unSub := "彻底移除程序本体、内核、全部配置（~/.config/deckhero）及系统服务"
+					unTitle := "卸载 Deck 搭子"
+					unSub := "彻底移除程序本体、内核、全部配置（~/.config/deckpal）及系统服务"
 					unPill := "卸载"
 					unBg := ui.RGBA(239, 68, 68, 0.16)
 					unFg := ui.Hex("#FCA5A5")
 					if app.confirmUninstall {
-						unTitle = "再次确认：彻底卸载 DeckHero？"
+						unTitle = "再次确认：彻底卸载 Deck 搭子？"
 						unSub = "按 A 或再次点击将立刻删除全部文件并退出，按 B 取消"
 						unPill = "确认卸载"
 						unBg = ui.Hex("#DC2626")

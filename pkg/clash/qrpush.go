@@ -203,7 +203,7 @@ const qrPushHTML = `<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>DeckHero · 推送订阅到 Steam Deck</title>
+<title>Deck 搭子 · 推送订阅到 Steam Deck</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -264,7 +264,7 @@ const qrPushHTML = `<!DOCTYPE html>
 </head>
 <body>
   <div class="card">
-    <div class="brand"><div class="pill"></div><h1>DeckHero 订阅推送</h1></div>
+    <div class="brand"><div class="pill"></div><h1>Deck 搭子 订阅推送</h1></div>
     <p class="sub">粘贴你的 Clash / Mihomo 订阅链接或配置文本，一键推送到 Steam Deck 并自动生效。</p>
 
     <label for="url">方式一：粘贴订阅链接</label>

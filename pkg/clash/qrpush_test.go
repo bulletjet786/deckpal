@@ -31,7 +31,7 @@ func TestStartPushServerAndQR(t *testing.T) {
 		t.Fatalf("expected HTTP 200, got %d", resp.StatusCode)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(string(body), "DeckHero 订阅推送") {
-		t.Error("expected DeckHero mobile push page title in response")
+	if !strings.Contains(string(body), "DeckPal 订阅推送") {
+		t.Error("expected DeckPal mobile push page title in response")
 	}
 }

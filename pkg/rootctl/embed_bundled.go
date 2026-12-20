@@ -13,7 +13,7 @@ var embeddedRootctlGZ []byte
 //go:embed assets/rootctl.sig
 var embeddedRootctlSigRaw string
 
-// HasEmbeddedBinary reports whether this build bundles deckhero-rootctl.
+// HasEmbeddedBinary reports whether this build bundles deckpal-rootctl.
 const HasEmbeddedBinary = true
 
 func embeddedSigHex() string {

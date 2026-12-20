@@ -6,11 +6,11 @@ import (
 	"os"
 	"time"
 
-	"deckhero/pkg/clash"
-	"deckhero/pkg/files"
-	"deckhero/pkg/rootctl"
-	"deckhero/pkg/sites"
-	"deckhero/pkg/steam"
+	"deckpal/pkg/clash"
+	"deckpal/pkg/files"
+	"deckpal/pkg/rootctl"
+	"deckpal/pkg/sites"
+	"deckpal/pkg/steam"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/game/gamepad"
@@ -61,7 +61,7 @@ type AppState struct {
 	clashVersion      string
 	subURL            string
 	clashFocus        int // 0=打开控制面板, 1=启停加速, 2=开机自启, 3=手机扫码导入
-	settingsFocus     int // 0=添加到 Steam, 1=Root 权限, 2=版本号, 3=开发者选项(或卸载), 4=卸载 DeckHero
+	settingsFocus     int // 0=添加到 Steam, 1=Root 权限, 2=版本号, 3=开发者选项(或卸载), 4=卸载 DeckPal
 	confirmUninstall  bool
 	devMode           bool
 	showClashTab      bool
@@ -497,7 +497,7 @@ func (app *AppState) triggerSettingsUninstall() {
 	}
 	if !app.confirmUninstall {
 		app.confirmUninstall = true
-		app.statusMsg = "再次点击或按 A 键将彻底卸载 DeckHero（含全部配置），按 B 取消"
+		app.statusMsg = "再次点击或按 A 键将彻底卸载 Deck 搭子（含全部配置），按 B 取消"
 		return
 	}
 	if app.clashBusy {
@@ -505,7 +505,7 @@ func (app *AppState) triggerSettingsUninstall() {
 	}
 	app.clashBusy = true
 	app.confirmUninstall = false
-	app.statusMsg = "正在彻底卸载 DeckHero..."
+	app.statusMsg = "正在彻底卸载 Deck 搭子..."
 
 	go func() {
 		desktopPath, _ := steam.GetDesktopEntryPath()
@@ -528,7 +528,7 @@ func (app *AppState) triggerSettingsUninstall() {
 
 func (app *AppState) triggerSettingsVersionTap() {
 	if app.devMode {
-		app.statusMsg = fmt.Sprintf("DeckHero %s · 开发者选项已开启", AppVersion)
+		app.statusMsg = fmt.Sprintf("Deck 搭子 %s · 开发者选项已开启", AppVersion)
 		return
 	}
 	app.versionTapCount++
@@ -937,8 +937,8 @@ func main() {
 
 func newRootCmd() *cobra.Command {
 	rootCmd := &cobra.Command{
-		Use:   "deckhero",
-		Short: "DeckHero - Steam Deck Native Toolbox",
+		Use:   "deckpal",
+		Short: "DeckPal - Steam Deck Native Toolbox",
 		// Allow Steam launch wrappers to pass extra flags without blocking GUI startup.
 		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 		SilenceUsage:       true,
@@ -950,7 +950,7 @@ func newRootCmd() *cobra.Command {
 	rootCmd.AddCommand(
 		&cobra.Command{
 			Use:   "version",
-			Short: "Print DeckHero version",
+			Short: "Print DeckPal version",
 			Args:  cobra.NoArgs,
 			Run: func(cmd *cobra.Command, args []string) {
 				fmt.Println(AppVersion)
@@ -961,43 +961,43 @@ func newRootCmd() *cobra.Command {
 			Short: "Extract embedded mihomo & webui assets",
 			Args:  cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, args []string) error {
-				log.Println("[DeckHero] Extracting embedded assets...")
+				log.Println("[DeckPal] Extracting embedded assets...")
 				if err := clash.ExtractAssets(); err != nil {
 					return fmt.Errorf("extract failed: %w", err)
 				}
-				log.Println("[DeckHero] Assets extracted successfully!")
+				log.Println("[DeckPal] Assets extracted successfully!")
 				return nil
 			},
 		},
 		&cobra.Command{
 			Use:   "authorize",
-			Short: "One-time SUID root authorization for deckhero-rootctl",
+			Short: "One-time SUID root authorization for deckpal-rootctl",
 			Args:  cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, args []string) error {
-				log.Println("[DeckHero] Authorizing SUID rootctl...")
+				log.Println("[DeckPal] Authorizing SUID rootctl...")
 				if err := rootctl.Authorize(); err != nil {
 					return fmt.Errorf("rootctl authorization failed: %w", err)
 				}
-				log.Println("[DeckHero] SUID rootctl authorized successfully!")
+				log.Println("[DeckPal] SUID rootctl authorized successfully!")
 				return nil
 			},
 		},
 		&cobra.Command{
 			Use:   "setup-service",
-			Short: "Install deckhero-clash.service via deckhero-rootctl",
+			Short: "Install deckpal-clash.service via deckpal-rootctl",
 			Args:  cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, args []string) error {
-				log.Println("[DeckHero] Setting up system clash service via rootctl...")
+				log.Println("[DeckPal] Setting up system clash service via rootctl...")
 				if err := clash.SetupSystemService(); err != nil {
 					return fmt.Errorf("setup failed: %w", err)
 				}
-				log.Println("[DeckHero] System clash service configured successfully!")
+				log.Println("[DeckPal] System clash service configured successfully!")
 				return nil
 			},
 		},
 		&cobra.Command{
 			Use:   "add-to-steam",
-			Short: "Add DeckHero as a Non-Steam Game via steamos-add-to-steam",
+			Short: "Add DeckPal as a Non-Steam Game via steamos-add-to-steam",
 			Args:  cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				exePath, err := os.Executable()
@@ -1007,7 +1007,7 @@ func newRootCmd() *cobra.Command {
 				if err := steam.AddToSteam(exePath); err != nil {
 					return fmt.Errorf("failed to add to Steam: %w", err)
 				}
-				log.Println("[DeckHero] Added DeckHero to Steam via steamos-add-to-steam!")
+				log.Println("[DeckPal] Added DeckPal to Steam via steamos-add-to-steam!")
 				return nil
 			},
 		},
@@ -1021,32 +1021,32 @@ func runGUI() error {
 	// gtk_im_context_focus_in 导致一打开应用就弹出虚拟键盘/输入法框。
 	_ = os.Setenv("GTK_IM_MODULE", "gtk-im-context-simple")
 
-	log.Println("[DeckHero] Initializing app state with Clash support...")
+	log.Println("[DeckPal] Initializing app state with Clash support...")
 	app := newAppState()
 	defer app.closeQRPush()
 	defer app.fmCloseReceive()
-	log.Printf("[DeckHero] Loaded %d installed Steam games\n", app.gamesCount)
+	log.Printf("[DeckPal] Loaded %d installed Steam games\n", app.gamesCount)
 
 	mygo.App.WhenReady(func() {
-		log.Println("[DeckHero] App is ready, creating window...")
+		log.Println("[DeckPal] App is ready, creating window...")
 		app.win = mygo.NewWindow(mygo.WindowOptions{
-			Title:     "DeckHero",
+			Title:     "Deck 搭子",
 			Width:     1200,
 			Height:    750,
 			MinWidth:  960,
 			MinHeight: 620,
 			Content:   ui.View(app.view),
 		})
-		log.Println("[DeckHero] Window created successfully")
+		log.Println("[DeckPal] Window created successfully")
 
 		// 启动后台原生手柄监听服务
 		app.startGamepadPoller()
 	})
 
-	log.Println("[DeckHero] Entering App.Run()...")
+	log.Println("[DeckPal] Entering App.Run()...")
 	if err := mygo.App.Run(); err != nil {
 		return err
 	}
-	log.Println("[DeckHero] App.Run() returned cleanly")
+	log.Println("[DeckPal] App.Run() returned cleanly")
 	return nil
 }

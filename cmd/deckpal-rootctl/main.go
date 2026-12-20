@@ -9,16 +9,16 @@ import (
 	"strings"
 	"syscall"
 
-	"deckhero/pkg/rootctl/verify"
+	"deckpal/pkg/rootctl/verify"
 
 	"github.com/spf13/cobra"
 )
 
 const (
-	clashServiceName     = "deckhero-clash.service"
-	clashServicePath     = "/etc/systemd/system/deckhero-clash.service"
-	legacyPolkitRulePath = "/etc/polkit-1/rules.d/50-deckhero-service.rules"
-	legacyAtomicKeepPath = "/etc/atomic-update.conf.d/deckhero.conf"
+	clashServiceName     = "deckpal-clash.service"
+	clashServicePath     = "/etc/systemd/system/deckpal-clash.service"
+	legacyPolkitRulePath = "/etc/polkit-1/rules.d/50-deckpal-service.rules"
+	legacyAtomicKeepPath = "/etc/atomic-update.conf.d/deckpal.conf"
 	maxRootctlBinarySize = 32 * 1024 * 1024 // 32 MB safety cap
 )
 
@@ -31,8 +31,8 @@ func main() {
 
 func newRootCmd() *cobra.Command {
 	rootCmd := &cobra.Command{
-		Use:           "deckhero-rootctl",
-		Short:         "DeckHero SUID root privilege executor",
+		Use:           "deckpal-rootctl",
+		Short:         "DeckPal SUID root privilege executor",
 		SilenceUsage:  true,
 		SilenceErrors: false,
 	}
@@ -50,7 +50,7 @@ func newRootCmd() *cobra.Command {
 func newVersionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
-		Short: "Print deckhero-rootctl version",
+		Short: "Print deckpal-rootctl version",
 		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			fmt.Println(verify.Version)
@@ -76,7 +76,7 @@ func newStatusCmd() *cobra.Command {
 func newClashCmd() *cobra.Command {
 	clashCmd := &cobra.Command{
 		Use:   "clash",
-		Short: "Manage system-level deckhero-clash.service",
+		Short: "Manage system-level deckpal-clash.service",
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			return escalateToRoot()
 		},
@@ -85,7 +85,7 @@ func newClashCmd() *cobra.Command {
 	var userHome string
 	setupCmd := &cobra.Command{
 		Use:   "setup",
-		Short: "Install or update deckhero-clash.service systemd unit",
+		Short: "Install or update deckpal-clash.service systemd unit",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return cmdClashSetup(userHome)
@@ -96,14 +96,14 @@ func newClashCmd() *cobra.Command {
 
 	clashCmd.AddCommand(
 		setupCmd,
-		newSystemctlSubcmd("start", "Start deckhero-clash.service"),
-		newSystemctlSubcmd("stop", "Stop deckhero-clash.service"),
-		newSystemctlSubcmd("restart", "Restart deckhero-clash.service"),
-		newSystemctlSubcmd("enable", "Enable deckhero-clash.service on boot"),
-		newSystemctlSubcmd("disable", "Disable deckhero-clash.service on boot"),
+		newSystemctlSubcmd("start", "Start deckpal-clash.service"),
+		newSystemctlSubcmd("stop", "Stop deckpal-clash.service"),
+		newSystemctlSubcmd("restart", "Restart deckpal-clash.service"),
+		newSystemctlSubcmd("enable", "Enable deckpal-clash.service on boot"),
+		newSystemctlSubcmd("disable", "Disable deckpal-clash.service on boot"),
 		&cobra.Command{
 			Use:   "uninstall",
-			Short: "Stop, disable, and remove deckhero-clash.service",
+			Short: "Stop, disable, and remove deckpal-clash.service",
 			Args:  cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				return cmdClashUninstall()
@@ -129,7 +129,7 @@ func newSelfUpgradeCmd() *cobra.Command {
 	var binPath, sigHex string
 	cmd := &cobra.Command{
 		Use:   "self-upgrade",
-		Short: "Verify Ed25519 signature and atomically replace deckhero-rootctl with SUID root",
+		Short: "Verify Ed25519 signature and atomically replace deckpal-rootctl with SUID root",
 		Args:  cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, args []string) error {
 			return escalateToRoot()
@@ -138,7 +138,7 @@ func newSelfUpgradeCmd() *cobra.Command {
 			return cmdSelfUpgrade(binPath, sigHex)
 		},
 	}
-	cmd.Flags().StringVar(&binPath, "bin", "", "Path to candidate new deckhero-rootctl binary")
+	cmd.Flags().StringVar(&binPath, "bin", "", "Path to candidate new deckpal-rootctl binary")
 	cmd.Flags().StringVar(&sigHex, "sig", "", "Hex-encoded Ed25519 signature of candidate binary")
 	_ = cmd.MarkFlagRequired("bin")
 	_ = cmd.MarkFlagRequired("sig")
@@ -147,7 +147,7 @@ func newSelfUpgradeCmd() *cobra.Command {
 
 func escalateToRoot() error {
 	if os.Geteuid() != 0 {
-		return fmt.Errorf("deckhero-rootctl 尚未获得 SUID root 授权 (euid=%d)", os.Geteuid())
+		return fmt.Errorf("deckpal-rootctl 尚未获得 SUID root 授权 (euid=%d)", os.Geteuid())
 	}
 	if err := syscall.Setgid(0); err != nil {
 		return fmt.Errorf("setgid(0) failed: %w", err)
@@ -189,11 +189,11 @@ func cmdClashSetup(userHome string) error {
 		return err
 	}
 
-	mihomoBin := filepath.Join(home, ".local", "share", "deckhero", "bin", "mihomo")
-	configDir := filepath.Join(home, ".config", "deckhero", "clash")
+	mihomoBin := filepath.Join(home, ".local", "share", "deckpal", "bin", "mihomo")
+	configDir := filepath.Join(home, ".config", "deckpal", "clash")
 
 	unit := fmt.Sprintf(`[Unit]
-Description=DeckHero Mihomo (Clash.Meta) Daemon
+Description=DeckPal Mihomo (Clash.Meta) Daemon
 After=network-online.target
 Wants=network-online.target
 
@@ -266,7 +266,7 @@ func cmdSelfUpgrade(newBinPath, sigHex string) error {
 	}
 
 	dir := filepath.Dir(selfPath)
-	tmpFile, err := os.CreateTemp(dir, ".deckhero-rootctl.upgrade-*")
+	tmpFile, err := os.CreateTemp(dir, ".deckpal-rootctl.upgrade-*")
 	if err != nil {
 		return fmt.Errorf("create temp upgrade file: %w", err)
 	}

@@ -10,23 +10,23 @@ import (
 	"path/filepath"
 	"strings"
 
-	"deckhero/pkg/rootctl/verify"
+	"deckpal/pkg/rootctl/verify"
 )
 
 // GetBinaryPath returns the canonical SSD path for the SUID root executor binary.
 // Must reside on /home (never on an SD card mounted with nosuid).
 func GetBinaryPath() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "share", "deckhero", "bin", "deckhero-rootctl")
+	return filepath.Join(home, ".local", "share", "deckpal", "bin", "deckpal-rootctl")
 }
 
-// IsInstalled reports whether deckhero-rootctl exists on disk.
+// IsInstalled reports whether deckpal-rootctl exists on disk.
 func IsInstalled() bool {
 	st, err := os.Stat(GetBinaryPath())
 	return err == nil && !st.IsDir()
 }
 
-// IsAuthorized verifies at runtime that deckhero-rootctl runs with effective UID 0
+// IsAuthorized verifies at runtime that deckpal-rootctl runs with effective UID 0
 // (confirming root ownership, SUID bit, and a non-nosuid mount).
 func IsAuthorized() bool {
 	p := GetBinaryPath()
@@ -42,26 +42,26 @@ func IsAuthorized() bool {
 
 func gunzipEmbedded() ([]byte, error) {
 	if !HasEmbeddedBinary || len(embeddedRootctlGZ) == 0 {
-		return nil, fmt.Errorf("当前构建未内嵌 deckhero-rootctl")
+		return nil, fmt.Errorf("当前构建未内嵌 deckpal-rootctl")
 	}
 	gr, err := gzip.NewReader(bytes.NewReader(embeddedRootctlGZ))
 	if err != nil {
-		return nil, fmt.Errorf("解压 deckhero-rootctl 失败: %w", err)
+		return nil, fmt.Errorf("解压 deckpal-rootctl 失败: %w", err)
 	}
 	defer gr.Close()
 	data, err := io.ReadAll(gr)
 	if err != nil {
-		return nil, fmt.Errorf("读取解压后的 deckhero-rootctl 失败: %w", err)
+		return nil, fmt.Errorf("读取解压后的 deckpal-rootctl 失败: %w", err)
 	}
 	return data, nil
 }
 
-// ExtractAndSync ensures deckhero-rootctl is extracted to ~/.local/share/deckhero/bin/deckhero-rootctl
+// ExtractAndSync ensures deckpal-rootctl is extracted to ~/.local/share/deckpal/bin/deckpal-rootctl
 // and kept up to date with the embedded signed binary.
 //
-// If an older authorized SUID deckhero-rootctl is already installed, ExtractAndSync
-// automatically invokes `deckhero-rootctl self-upgrade <tmp> <sig>` so SUID root privileges
-// carry over across DeckHero upgrades with zero password prompts.
+// If an older authorized SUID deckpal-rootctl is already installed, ExtractAndSync
+// automatically invokes `deckpal-rootctl self-upgrade <tmp> <sig>` so SUID root privileges
+// carry over across DeckPal upgrades with zero password prompts.
 func ExtractAndSync() error {
 	if !HasEmbeddedBinary {
 		return nil
@@ -72,7 +72,7 @@ func ExtractAndSync() error {
 	}
 	sigHex := embeddedSigHex()
 	if err := verify.VerifyBinarySignature(data, sigHex); err != nil {
-		return fmt.Errorf("内嵌 deckhero-rootctl 签名校验失败: %w", err)
+		return fmt.Errorf("内嵌 deckpal-rootctl 签名校验失败: %w", err)
 	}
 
 	target := GetBinaryPath()
@@ -89,13 +89,13 @@ func ExtractAndSync() error {
 		if IsAuthorized() {
 			tmpPath := target + ".new"
 			if err := os.WriteFile(tmpPath, data, 0755); err != nil {
-				return fmt.Errorf("写入新版 deckhero-rootctl 临时文件失败: %w", err)
+				return fmt.Errorf("写入新版 deckpal-rootctl 临时文件失败: %w", err)
 			}
 			defer os.Remove(tmpPath)
 
 			out, err := exec.Command(target, "self-upgrade", "--bin", tmpPath, "--sig", sigHex).CombinedOutput()
 			if err != nil {
-				return fmt.Errorf("deckhero-rootctl 验签自升级失败: %v (%s)", err, strings.TrimSpace(string(out)))
+				return fmt.Errorf("deckpal-rootctl 验签自升级失败: %v (%s)", err, strings.TrimSpace(string(out)))
 			}
 			return nil
 		}
@@ -104,17 +104,17 @@ func ExtractAndSync() error {
 	// Fresh install or replacing an unauthorized binary.
 	tmpPath := target + ".extracting"
 	if err := os.WriteFile(tmpPath, data, 0755); err != nil {
-		return fmt.Errorf("提取 deckhero-rootctl 失败: %w", err)
+		return fmt.Errorf("提取 deckpal-rootctl 失败: %w", err)
 	}
 	if err := os.Rename(tmpPath, target); err != nil {
 		_ = os.Remove(tmpPath)
-		return fmt.Errorf("安装 deckhero-rootctl 失败: %w", err)
+		return fmt.Errorf("安装 deckpal-rootctl 失败: %w", err)
 	}
 	return nil
 }
 
 // Authorize performs the one-time Desktop Mode elevation prompt to grant SUID root
-// (`chown root:root` + `chmod 4755`) to deckhero-rootctl.
+// (`chown root:root` + `chmod 4755`) to deckpal-rootctl.
 func Authorize() error {
 	if err := ExtractAndSync(); err != nil {
 		return err
@@ -133,12 +133,12 @@ func Authorize() error {
 		return fmt.Errorf("授权已取消或失败: %v (%s)", err, strings.TrimSpace(string(out)))
 	}
 	if !IsAuthorized() {
-		return fmt.Errorf("授权未生效：请确认 DeckHero 安装在内置 SSD（~/.local/share/deckhero），而非带有 nosuid 的 SD 卡")
+		return fmt.Errorf("授权未生效：请确认 DeckPal 安装在内置 SSD（~/.local/share/deckpal），而非带有 nosuid 的 SD 卡")
 	}
 	return nil
 }
 
-// Run executes a whitelisted deckhero-rootctl subcommand and returns its combined output.
+// Run executes a whitelisted deckpal-rootctl subcommand and returns its combined output.
 func Run(args ...string) (string, error) {
 	if !IsAuthorized() {
 		return "", fmt.Errorf("Root 权限尚未授权，请先在桌面模式完成一次授权")

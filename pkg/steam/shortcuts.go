@@ -8,16 +8,16 @@ import (
 	"path/filepath"
 )
 
-// GetDesktopEntryPath returns the path to DeckHero's .desktop launcher file.
+// GetDesktopEntryPath returns the path to DeckPal's .desktop launcher file.
 func GetDesktopEntryPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".local", "share", "applications", "deckhero.desktop"), nil
+	return filepath.Join(home, ".local", "share", "applications", "deckpal.desktop"), nil
 }
 
-// EnsureDesktopEntry writes ~/.local/share/applications/deckhero.desktop on Linux and returns its path.
+// EnsureDesktopEntry writes ~/.local/share/applications/deckpal.desktop on Linux and returns its path.
 func EnsureDesktopEntry(exePath string) (string, error) {
 	desktopPath, err := GetDesktopEntryPath()
 	if err != nil {
@@ -27,8 +27,8 @@ func EnsureDesktopEntry(exePath string) (string, error) {
 		return "", err
 	}
 	content := fmt.Sprintf(`[Desktop Entry]
-Name=DeckHero
-Comment=Steam Deck Gaming Roulette & Network Acceleration Toolbox
+Name=Deck 搭子
+Comment=Steam Deck 掌机工具箱
 Exec=%s
 Icon=steam
 Terminal=false
@@ -75,7 +75,7 @@ func AddFileToSteam(filePath string) error {
 	return cmd.Start()
 }
 
-// AddToSteam registers DeckHero as a Non-Steam Game using SteamOS's official steamos-add-to-steam helper
+// AddToSteam registers DeckPal as a Non-Steam Game using SteamOS's official steamos-add-to-steam helper
 // (falling back to the official steam://addnonsteamgame/ protocol).
 func AddToSteam(exePath string) error {
 	desktopPath, err := EnsureDesktopEntry(exePath)
