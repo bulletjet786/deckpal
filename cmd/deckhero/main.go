@@ -100,7 +100,7 @@ type AppState struct {
 
 func newAppState() *AppState {
 	app := &AppState{
-		currentTab:      TabRoulette,
+		currentTab:      TabFiles,
 		statusMsg:       "",
 		coverCache:      make(map[string]*ui.Bitmap),
 		clashConfigured: clash.IsSystemServiceConfigured(),
@@ -131,7 +131,6 @@ func newAppState() *AppState {
 		_, _ = steam.EnsureDesktopEntry(exePath)
 	}
 
-	app.loadGames()
 	if app.showClashTab {
 		app.refreshClashStatus()
 	}
@@ -141,9 +140,9 @@ func newAppState() *AppState {
 
 func (app *AppState) visibleTabs() []Tab {
 	if app.showClashTab {
-		return []Tab{TabRoulette, TabFiles, TabSites, TabClash, TabSettings}
+		return []Tab{TabFiles, TabClash, TabSettings}
 	}
-	return []Tab{TabRoulette, TabFiles, TabSites, TabSettings}
+	return []Tab{TabFiles, TabSettings}
 }
 
 func (app *AppState) switchTabByOffset(offset int) {
