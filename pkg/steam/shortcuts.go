@@ -1,12 +1,40 @@
 package steam
 
 import (
+	_ "embed"
 	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 )
+
+//go:embed assets/icon.png
+var embeddedAppIcon []byte
+
+// GetAppIconPath returns the installed path for DeckPal's 512x512 app icon.
+func GetAppIconPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".local", "share", "deckpal", "icon.png"), nil
+}
+
+// EnsureAppIcon writes the embedded 512x512 icon to ~/.local/share/deckpal/icon.png.
+func EnsureAppIcon() (string, error) {
+	iconPath, err := GetAppIconPath()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(iconPath), 0755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(iconPath, embeddedAppIcon, 0644); err != nil {
+		return "", err
+	}
+	return iconPath, nil
+}
 
 // GetDesktopEntryPath returns the path to DeckPal's .desktop launcher file.
 func GetDesktopEntryPath() (string, error) {
@@ -17,7 +45,8 @@ func GetDesktopEntryPath() (string, error) {
 	return filepath.Join(home, ".local", "share", "applications", "deckpal.desktop"), nil
 }
 
-// EnsureDesktopEntry writes ~/.local/share/applications/deckpal.desktop on Linux and returns its path.
+// EnsureDesktopEntry writes ~/.local/share/applications/deckpal.desktop (with the bundled app icon)
+// and returns its path.
 func EnsureDesktopEntry(exePath string) (string, error) {
 	desktopPath, err := GetDesktopEntryPath()
 	if err != nil {
@@ -26,15 +55,21 @@ func EnsureDesktopEntry(exePath string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(desktopPath), 0755); err != nil {
 		return "", err
 	}
+
+	iconField := "steam"
+	if iconPath, err := EnsureAppIcon(); err == nil && iconPath != "" {
+		iconField = iconPath
+	}
+
 	content := fmt.Sprintf(`[Desktop Entry]
 Name=Deck 搭子
 Comment=Steam Deck 掌机工具箱
 Exec=%s
-Icon=steam
+Icon=%s
 Terminal=false
 Type=Application
 Categories=Game;Utility;
-`, exePath)
+`, exePath, iconField)
 	if err := os.WriteFile(desktopPath, []byte(content), 0755); err != nil {
 		return "", err
 	}
