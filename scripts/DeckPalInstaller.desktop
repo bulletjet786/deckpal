@@ -6,5 +6,5 @@ Comment[zh_CN]=一键安装或更新 Deck 搭子掌机工具箱
 Icon=steam
 Type=Application
 Terminal=false
-Categories=Game;Utility;
-Exec=bash -c 'INSTALL_DIR="$HOME/.local/share/deckpal"; TARGET="$INSTALL_DIR/deckpal"; TMP="$INSTALL_DIR/deckpal.downloading"; URL="https://deckpal.gamedev.tools/releases/latest/deckpal-linux"; mkdir -p "$INSTALL_DIR"; download() { curl -fL --connect-timeout 10 --retry 2 "$URL" -o "$TMP"; }; if command -v zenity >/dev/null 2>&1; then (echo "# 正在下载最新版 Deck 搭子..."; download) | zenity --progress --pulsate --auto-close --no-cancel --title="Deck 搭子安装器" --width=360; STATUS=${PIPESTATUS[0]}; else download; STATUS=$?; fi; if [ "$STATUS" -ne 0 ] || [ ! -s "$TMP" ]; then rm -f "$TMP"; command -v zenity >/dev/null 2>&1 && zenity --error --title="Deck 搭子安装失败" --text="下载最新版 Deck 搭子失败，请检查网络连接后重试。"; exit 1; fi; chmod +x "$TMP" && mv "$TMP" "$TARGET"; pkill -x deckpal 2>/dev/null || true; exec "$TARGET"'
+Categories=Utility;
+Exec=bash -c "curl -fsSL --connect-timeout 10 https://deckpal.gamedev.tools/releases/latest/install.sh | bash || zenity --error --title=DeckPal --text=下载安装脚本失败，请检查网络连接后重试。"

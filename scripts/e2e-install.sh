@@ -86,9 +86,17 @@ fi
 # Verify landing page & installer .desktop are reachable directly
 INSTALLER_FILE="${TEST_HOME}/DeckPalInstaller.desktop"
 curl -fsSL --connect-timeout 10 "$INSTALLER_URL" -o "$INSTALLER_FILE"
-grep -q 'deckpal.gamedev.tools/releases/latest/deckpal-linux' "$INSTALLER_FILE"
-DOWNLOAD_URL="$(grep -oE 'https://[^"]+deckpal-linux' "$INSTALLER_FILE" | head -n1)"
-echo "  OK: Fetched DeckPalInstaller.desktop (URL=${DOWNLOAD_URL})"
+if grep -q 'deckpal.gamedev.tools/releases/latest/install.sh' "$INSTALLER_FILE"; then
+  INSTALL_SH="${TEST_HOME}/install.sh"
+  curl -fsSL --connect-timeout 10 "https://deckpal.gamedev.tools/releases/latest/install.sh" -o "$INSTALL_SH"
+  bash -n "$INSTALL_SH"
+  DOWNLOAD_URL="$(grep -oE 'https://[^"]+deckpal-linux' "$INSTALL_SH" | head -n1)"
+  echo "  OK: Fetched DeckPalInstaller.desktop -> install.sh (URL=${DOWNLOAD_URL})"
+else
+  grep -q 'deckpal.gamedev.tools/releases/latest/deckpal-linux' "$INSTALLER_FILE"
+  DOWNLOAD_URL="$(grep -oE 'https://[^"]+deckpal-linux' "$INSTALLER_FILE" | head -n1)"
+  echo "  OK: Fetched DeckPalInstaller.desktop (URL=${DOWNLOAD_URL})"
+fi
 
 run_install() {
   local phase="$1"
