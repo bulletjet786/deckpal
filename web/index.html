@@ -527,31 +527,16 @@
     <!-- Install -->
     <section id="install">
       <h2 class="section-title">两分钟快速安装</h2>
-      <p class="section-sub">推荐在 Steam Deck 桌面模式下选择以下任意一种方式安装，无需输入管理员密码。</p>
+      <p class="section-sub">在 Steam Deck 桌面模式下双击即可自动安装，全程无需终端命令与管理员密码。</p>
 
-      <div class="grid-2">
-        <article class="card">
-          <h3><span class="step-pill">推荐</span> 方式一：桌面模式双击安装</h3>
-          <ol class="steps-list">
-            <li><span class="steps-num">1</span><span>在 Steam Deck 按 <strong>STEAM 键 → 电源 → 切换到桌面</strong>。</span></li>
-            <li><span class="steps-num">2</span><span>用浏览器打开本页，点击上方 <strong>「下载一键安装器」</strong> 保存到桌面。</span></li>
-            <li><span class="steps-num">3</span><span>双击桌面的 <strong>DeckPalInstaller.desktop</strong>（首次弹窗点「继续 / 允许启动」），自动下载并启动 <strong>Deck 搭子</strong>。</span></li>
-          </ol>
-        </article>
-
-        <article class="card">
-          <h3><span class="step-pill">进阶</span> 方式二：Konsole 终端一行命令</h3>
-          <p style="font-size:14px;color:var(--muted);">打开桌面模式 <strong>Konsole</strong> 或通过 SSH 连上掌机，粘贴运行：</p>
-          <div class="code-wrap">
-            <pre id="install-cmd">mkdir -p ~/.local/share/deckpal &amp;&amp; \
-curl -fL "https://deckpal.gamedev.tools/releases/latest/deckpal-linux" -o ~/.local/share/deckpal/deckpal.new &amp;&amp; \
-chmod +x ~/.local/share/deckpal/deckpal.new &amp;&amp; \
-mv ~/.local/share/deckpal/deckpal.new ~/.local/share/deckpal/deckpal &amp;&amp; \
-~/.local/share/deckpal/deckpal</pre>
-            <button class="copy-btn" type="button" id="copy-btn">复制命令</button>
-          </div>
-        </article>
-      </div>
+      <article class="card">
+        <h3><span class="step-pill">一键安装</span> 桌面模式双击安装</h3>
+        <ol class="steps-list">
+          <li><span class="steps-num">1</span><span>在 Steam Deck 按 <strong>STEAM 键 → 电源 → 切换到桌面</strong>。</span></li>
+          <li><span class="steps-num">2</span><span>用浏览器打开本页，点击上方 <strong>「下载一键安装器」</strong> 保存到桌面。</span></li>
+          <li><span class="steps-num">3</span><span>双击桌面的 <strong>DeckPalInstaller.desktop</strong>（首次弹窗点「继续 / 允许启动」），自动下载并启动 <strong>Deck 搭子</strong>。</span></li>
+        </ol>
+      </article>
 
       <div class="notice">
         ⚠️ 请务必保持程序安装在内置 SSD 的 <code>~/.local/share/deckpal/</code> 目录下，不要移动到外置 SD 卡（SteamOS 的 SD 卡默认带 <code>nosuid</code> 挂载标志，会导致 Root 权限助手无法生效）。
@@ -629,29 +614,5 @@ mv ~/.local/share/deckpal/deckpal.new ~/.local/share/deckpal/deckpal &amp;&amp; 
     <span>Deck 搭子（DeckPal）· Steam Deck 掌机工具箱</span>
     <span>托管于 Cloudflare R2 · <code>deckpal.gamedev.tools</code></span>
   </footer>
-
-  <script>
-    const btn = document.getElementById("copy-btn");
-    const cmd = document.getElementById("install-cmd");
-    if (btn && cmd) {
-      btn.addEventListener("click", async () => {
-        const text = cmd.textContent.trim();
-        try {
-          await navigator.clipboard.writeText(text);
-          btn.textContent = "已复制 ✓";
-        } catch {
-          const range = document.createRange();
-          range.selectNodeContents(cmd);
-          const sel = window.getSelection();
-          sel.removeAllRanges();
-          sel.addRange(range);
-          document.execCommand("copy");
-          sel.removeAllRanges();
-          btn.textContent = "已复制 ✓";
-        }
-        setTimeout(() => { btn.textContent = "复制命令"; }, 1800);
-      });
-    }
-  </script>
 </body>
 </html>
