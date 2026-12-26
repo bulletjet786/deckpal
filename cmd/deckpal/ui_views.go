@@ -1405,7 +1405,7 @@ func (app *AppState) viewFilesReceive(c *ui.Context) {
 						}
 
 						ui.Column(c).Grow(1).Gap(10).Children(func() {
-							ui.Text(c, "在 Windows 浏览器中打开以下网址").FontSize(14).TextColor(ui.Hex("#94A3B8"))
+							ui.Text(c, "在浏览器中打开以下网址").FontSize(14).TextColor(ui.Hex("#94A3B8"))
 							ui.Box(c).
 								Padding(10, 16).
 								Radius(10).

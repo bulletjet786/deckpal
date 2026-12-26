@@ -435,7 +435,7 @@ func (app *AppState) fmOpenReceive() {
 	app.fmRecvDir = rs.Dir
 	app.fmRecvRecent = nil
 	app.fmRecvOpen = true
-	app.statusMsg = "局域网接收已开启：在 Windows 浏览器输入屏幕网址即可拖拽上传"
+	app.statusMsg = "局域网接收已开启：在浏览器输入屏幕网址即可拖拽上传"
 	mygo.Haptics.Selection()
 }
 
