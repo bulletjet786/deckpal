@@ -98,7 +98,7 @@ func GetQuickShortcuts(steamRoot string) []Shortcut {
 		matches, _ := filepath.Glob(pattern)
 		for _, m := range matches {
 			base := filepath.Base(m)
-			if base == "deck" || seen[m] {
+			if base == "deck" || base == "root" || seen[m] {
 				continue
 			}
 			if fi, err := os.Stat(m); err == nil && fi.IsDir() {

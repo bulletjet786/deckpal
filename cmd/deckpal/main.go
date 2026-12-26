@@ -562,10 +562,8 @@ func (app *AppState) triggerSettingsToggleClashTab() {
 			}()
 		}
 		app.refreshClashStatus()
-		app.statusMsg = "已显示网络加速界面"
 	} else {
 		app.closeQRPush()
-		app.statusMsg = "已隐藏网络加速界面"
 	}
 	mygo.Haptics.Selection()
 }

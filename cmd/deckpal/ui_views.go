@@ -1028,10 +1028,11 @@ func (app *AppState) viewFiles(c *ui.Context) {
 	}
 
 	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(4, 0).Children(func() {
-		ui.Row(c).Width(1040).Gap(16).Children(func() {
-			// 左侧快捷目录栏
+		ui.Row(c).Width(1040).Height(520).Gap(16).Children(func() {
+			// 左侧快捷目录栏（固定高度，不随右侧文件数量抖动）
 			ui.Column(c).
 				Width(210).
+				HeightPercent(100).
 				Radius(16).
 				Background(ui.RGBA(22, 29, 43, 0.84)).
 				Border(1, ui.RGBA(255, 255, 255, 0.10)).
@@ -1101,8 +1102,8 @@ func (app *AppState) viewFiles(c *ui.Context) {
 					}
 				})
 
-			// 右侧主文件区
-			ui.Column(c).Grow(1).Gap(10).Children(func() {
+			// 右侧主文件区（与左侧等高，内部文件列表自适应撑满）
+			ui.Column(c).Grow(1).HeightPercent(100).Gap(10).Children(func() {
 				// 顶栏：上级按钮 + 当前路径 + 剪贴板粘贴按钮
 				ui.Row(c).
 					WidthPercent(100).
@@ -1259,9 +1260,10 @@ func (app *AppState) viewFiles(c *ui.Context) {
 					}
 				}
 
-				// 文件列表卡片（固定窗口化渲染 8 行 / 操作栏展开时 7 行，确保 1280x800 永不溢出）
+				// 文件列表卡片（固定窗口化渲染 8 行 / 操作栏展开时 7 行，撑满右侧剩余高度，目录仅 0~2 项时布局不塌陷）
 				ui.Column(c).
 					WidthPercent(100).
+					Grow(1).
 					Radius(16).
 					Background(ui.RGBA(22, 29, 43, 0.84)).
 					Border(1, ui.RGBA(255, 255, 255, 0.10)).
@@ -1270,7 +1272,7 @@ func (app *AppState) viewFiles(c *ui.Context) {
 					Gap(4).
 					Children(func() {
 						if len(app.fmEntries) == 0 {
-							ui.Column(c).WidthPercent(100).Center().Padding(48, 0).Gap(6).Children(func() {
+							ui.Column(c).WidthPercent(100).Grow(1).Center().Gap(6).Children(func() {
 								ui.Text(c, "当前目录为空").FontSize(16).Bold().TextColor(ui.Hex("#94A3B8"))
 								ui.Text(c, "按 B 返回上一级目录，或按 Y 粘贴剪贴板文件").FontSize(12).TextColor(ui.Hex("#64748B"))
 							})
@@ -1363,8 +1365,9 @@ func (app *AppState) viewFiles(c *ui.Context) {
 							}
 						}
 
-						// 滚动窗口页码提示
+						// 滚动窗口页码提示（贴底显示）
 						if total > visibleRows {
+							ui.Spacer(c)
 							ui.Row(c).WidthPercent(100).Padding(4, 8).Children(func() {
 								ui.Text(c, fmt.Sprintf("显示第 %d - %d 项，共 %d 项（▲ / ▼ 滚动）", start+1, end, total)).
 									FontSize(11).TextColor(ui.Hex("#64748B"))
