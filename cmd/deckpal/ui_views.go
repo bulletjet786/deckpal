@@ -107,7 +107,9 @@ func renderListRow(c *ui.Context, title, subtitle string, focused bool, rightFn 
 	row.Children(func() {
 		ui.Column(c).Grow(1).Gap(3).Children(func() {
 			ui.Text(c, title).FontSize(16).Bold().TextColor(ui.Hex("#F8FAFC"))
-			ui.Text(c, subtitle).FontSize(12).TextColor(ui.Hex("#94A3B8"))
+			if subtitle != "" {
+				ui.Text(c, subtitle).FontSize(12).TextColor(ui.Hex("#94A3B8"))
+			}
 		})
 		if rightFn != nil {
 			rightFn()
@@ -820,7 +822,6 @@ func (app *AppState) viewSettings(c *ui.Context) {
 					}
 
 					// Row 1: Root 权限管理（SUID Root 执行器 deckpal-rootctl，一次授权永久免密，升级验签自动继承）
-					rootSub := "仅需在桌面模式授权一次，后续所有高级功能与版本升级自动继承免密权限"
 					rootPill := "一键授权"
 					rootBg := ui.RGBA(56, 189, 248, 0.18)
 					rootFg := ui.Hex("#7DD3FC")
@@ -829,17 +830,15 @@ func (app *AppState) viewSettings(c *ui.Context) {
 						rootBg = ui.RGBA(255, 255, 255, 0.08)
 						rootFg = ui.Hex("#CBD5E1")
 					} else if app.rootctlAuthorized {
-						rootSub = "已持久化 SUID Root 权限，游戏模式免密执行且免疫 SteamOS OTA 升级"
 						rootPill = "已授权"
 						rootBg = ui.RGBA(16, 185, 129, 0.18)
 						rootFg = ui.Hex("#34D399")
 					} else if !app.isDesktopMode {
-						rootSub = "请切换到「桌面模式」点此完成一次授权，之后在游戏模式永久免密"
 						rootPill = "需桌面模式"
 						rootBg = ui.RGBA(245, 158, 11, 0.18)
 						rootFg = ui.Hex("#FCD34D")
 					}
-					if renderListRow(c, "Root 权限管理", rootSub, app.settingsFocus == 1, func() {
+					if renderListRow(c, "Root 权限管理", "", app.settingsFocus == 1, func() {
 						ui.Box(c).
 							Background(rootBg).
 							Radius(999).
@@ -855,13 +854,11 @@ func (app *AppState) viewSettings(c *ui.Context) {
 
 					// Row 2: 检查更新（基于 mygo.Updater：Ed25519 验签 + 原子替换 + 热重启）
 					upTitle := "检查更新"
-					upSub := fmt.Sprintf("当前版本 %s · 支持应用内一键更新", AppVersion)
 					upPill := "检查"
 					upBg := ui.RGBA(255, 255, 255, 0.08)
 					upFg := ui.Hex("#E2E8F0")
 					if app.updateReady {
 						upTitle = "更新已就绪 · 立即重启"
-						upSub = "新版本已原子替换完成，按 A 或点击立刻重启生效"
 						upPill = "立即重启"
 						upBg = ui.Hex("#10B981")
 						upFg = ui.Hex("#FFFFFF")
@@ -872,27 +869,20 @@ func (app *AppState) viewSettings(c *ui.Context) {
 							upTitle = "正在下载更新"
 						}
 						if app.updateProgress != "" {
-							upSub = app.updateProgress
-						} else {
-							upSub = "正在下载并校验安装包..."
+							upTitle = fmt.Sprintf("%s（%s）", upTitle, app.updateProgress)
 						}
 						upPill = "更新中..."
 						upBg = ui.RGBA(56, 189, 248, 0.16)
 						upFg = ui.Hex("#7DD3FC")
 					} else if app.updateChecking {
-						upSub = "正在向更新服务器查询最新版本..."
 						upPill = "检查中..."
 					} else if app.pendingUpdate != nil {
 						upTitle = fmt.Sprintf("发现新版本 v%s", app.pendingUpdate.Version)
-						upSub = "按 A 或点击立即下载并验签安装（保留全部配置与 Root 权限）"
-						if app.pendingUpdate.Notes != "" {
-							upSub = app.pendingUpdate.Notes
-						}
 						upPill = "立即更新"
 						upBg = ui.Hex("#0EA5E9")
 						upFg = ui.Hex("#FFFFFF")
 					}
-					if renderListRow(c, upTitle, upSub, app.settingsFocus == 2, func() {
+					if renderListRow(c, upTitle, "", app.settingsFocus == 2, func() {
 						ui.Box(c).
 							Background(upBg).
 							Radius(999).
@@ -907,7 +897,7 @@ func (app *AppState) viewSettings(c *ui.Context) {
 					}
 
 					// Row 3: 版本号（连点 13 次解锁开发者选项）
-					if renderListRow(c, "版本号", "Deck 搭子当前应用版本", app.settingsFocus == 3, func() {
+					if renderListRow(c, "版本号", "", app.settingsFocus == 3, func() {
 						ui.Box(c).
 							Background(ui.RGBA(255, 255, 255, 0.07)).
 							Border(1, ui.RGBA(255, 255, 255, 0.10)).
@@ -964,18 +954,16 @@ func (app *AppState) viewSettings(c *ui.Context) {
 					})
 
 					unTitle := "卸载 Deck 搭子"
-					unSub := "彻底移除程序本体、内核、全部配置（~/.config/deckpal）及系统服务"
 					unPill := "卸载"
 					unBg := ui.RGBA(239, 68, 68, 0.16)
 					unFg := ui.Hex("#FCA5A5")
 					if app.confirmUninstall {
 						unTitle = "再次确认：彻底卸载 Deck 搭子？"
-						unSub = "按 A 或再次点击将立刻删除全部文件并退出，按 B 取消"
 						unPill = "确认卸载"
 						unBg = ui.Hex("#DC2626")
 						unFg = ui.Hex("#FFFFFF")
 					}
-					if renderListRow(c, unTitle, unSub, app.settingsFocus == uninstallIdx, func() {
+					if renderListRow(c, unTitle, "", app.settingsFocus == uninstallIdx, func() {
 						ui.Box(c).
 							Background(unBg).
 							Radius(999).
