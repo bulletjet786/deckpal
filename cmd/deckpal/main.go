@@ -176,6 +176,20 @@ func (app *AppState) visibleTabs() []Tab {
 	return []Tab{TabFiles, TabSettings}
 }
 
+func (app *AppState) switchTab(target Tab) {
+	if target == app.currentTab {
+		return
+	}
+	app.currentTab = target
+	app.statusMsg = ""
+	app.confirmUninstall = false
+	app.fmActionOpen = false
+	app.fmConfirmDelete = false
+	app.closeQRPush()
+	app.fmCloseReceive()
+	mygo.Haptics.Selection()
+}
+
 func (app *AppState) switchTabByOffset(offset int) {
 	tabs := app.visibleTabs()
 	idx := 0
@@ -186,13 +200,7 @@ func (app *AppState) switchTabByOffset(offset int) {
 		}
 	}
 	next := (idx + offset + len(tabs)) % len(tabs)
-	app.currentTab = tabs[next]
-	app.confirmUninstall = false
-	app.fmActionOpen = false
-	app.fmConfirmDelete = false
-	app.closeQRPush()
-	app.fmCloseReceive()
-	mygo.Haptics.Selection()
+	app.switchTab(tabs[next])
 }
 
 func (app *AppState) loadGames() {

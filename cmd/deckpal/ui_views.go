@@ -220,13 +220,7 @@ func (app *AppState) view(c *ui.Context) {
 
 								targetTab := tab
 								if btn.Clicked() {
-									app.currentTab = targetTab
-									app.confirmUninstall = false
-									app.fmActionOpen = false
-									app.fmConfirmDelete = false
-									app.closeQRPush()
-									app.fmCloseReceive()
-									mygo.Haptics.Selection()
+									app.switchTab(targetTab)
 								}
 							}
 
