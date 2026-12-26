@@ -881,8 +881,61 @@ func (app *AppState) viewSettings(c *ui.Context) {
 						app.triggerSettingsAuthorizeRootctl()
 					}
 
-					// Row 2: 版本号（连点 13 次解锁开发者选项）
-					if renderListRow(c, "版本号", "Deck 搭子当前应用版本", app.settingsFocus == 2, func() {
+					// Row 2: 检查更新（基于 mygo.Updater：Ed25519 验签 + 原子替换 + 热重启）
+					upTitle := "检查更新"
+					upSub := fmt.Sprintf("当前版本 %s · 支持 Ed25519 签名校验与应用内一键热更新", AppVersion)
+					upPill := "检查"
+					upBg := ui.RGBA(255, 255, 255, 0.08)
+					upFg := ui.Hex("#E2E8F0")
+					if app.updateReady {
+						upTitle = "更新已就绪 · 立即重启"
+						upSub = "新版本已原子替换完成，按 A 或点击立刻重启生效"
+						upPill = "立即重启"
+						upBg = ui.Hex("#10B981")
+						upFg = ui.Hex("#FFFFFF")
+					} else if app.updateInstalling {
+						if app.pendingUpdate != nil {
+							upTitle = fmt.Sprintf("正在下载更新 v%s", app.pendingUpdate.Version)
+						} else {
+							upTitle = "正在下载更新"
+						}
+						if app.updateProgress != "" {
+							upSub = app.updateProgress
+						} else {
+							upSub = "正在下载并校验 Ed25519 签名..."
+						}
+						upPill = "更新中..."
+						upBg = ui.RGBA(56, 189, 248, 0.16)
+						upFg = ui.Hex("#7DD3FC")
+					} else if app.updateChecking {
+						upSub = "正在向更新服务器查询最新版本..."
+						upPill = "检查中..."
+					} else if app.pendingUpdate != nil {
+						upTitle = fmt.Sprintf("发现新版本 v%s", app.pendingUpdate.Version)
+						upSub = "按 A 或点击立即下载并验签安装（保留全部配置与 Root 权限）"
+						if app.pendingUpdate.Notes != "" {
+							upSub = app.pendingUpdate.Notes
+						}
+						upPill = "立即更新"
+						upBg = ui.Hex("#0EA5E9")
+						upFg = ui.Hex("#FFFFFF")
+					}
+					if renderListRow(c, upTitle, upSub, app.settingsFocus == 2, func() {
+						ui.Box(c).
+							Background(upBg).
+							Radius(999).
+							Padding(5, 14).
+							Children(func() {
+								ui.Text(c, upPill).FontSize(12).Bold().TextColor(upFg)
+							})
+					}) {
+						app.settingsFocus = 2
+						app.confirmUninstall = false
+						app.triggerSettingsUpdate()
+					}
+
+					// Row 3: 版本号（连点 13 次解锁开发者选项）
+					if renderListRow(c, "版本号", "Deck 搭子当前应用版本", app.settingsFocus == 3, func() {
 						ui.Box(c).
 							Background(ui.RGBA(255, 255, 255, 0.07)).
 							Border(1, ui.RGBA(255, 255, 255, 0.10)).
@@ -892,7 +945,7 @@ func (app *AppState) viewSettings(c *ui.Context) {
 								ui.Text(c, AppVersion).FontSize(12).Bold().TextColor(ui.Hex("#CBD5E1"))
 							})
 					}) {
-						app.settingsFocus = 2
+						app.settingsFocus = 3
 						app.confirmUninstall = false
 						app.triggerSettingsVersionTap()
 					}
@@ -913,10 +966,10 @@ func (app *AppState) viewSettings(c *ui.Context) {
 							ui.Text(c, "开发者选项").FontSize(12).Bold().TextColor(ui.Hex("#38BDF8"))
 						})
 
-						if renderListRow(c, "显示网络加速界面", "在顶部导航栏显示网络加速入口（关闭仅隐藏界面，不影响后台服务）", app.settingsFocus == 3, func() {
+						if renderListRow(c, "显示网络加速界面", "在顶部导航栏显示网络加速入口（关闭仅隐藏界面，不影响后台服务）", app.settingsFocus == 4, func() {
 							renderToggleSwitch(c, app.showClashTab)
 						}) {
-							app.settingsFocus = 3
+							app.settingsFocus = 4
 							app.confirmUninstall = false
 							app.triggerSettingsToggleClashTab()
 						}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -19,7 +20,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const AppVersion = "v0.1.0"
+// AppVersion is overridden at build time via -ldflags "-X main.AppVersion=vX.Y.Z".
+var AppVersion = "v0.1.0"
 
 type Tab int
 
@@ -61,15 +63,22 @@ type AppState struct {
 	clashVersion      string
 	subURL            string
 	clashFocus        int // 0=打开控制面板, 1=启停加速, 2=开机自启, 3=手机扫码导入
-	settingsFocus     int // 0=添加到 Steam, 1=Root 权限, 2=版本号, 3=开发者选项(或卸载), 4=卸载 DeckPal
+	settingsFocus     int // 0=添加到 Steam, 1=Root 权限, 2=检查更新, 3=版本号, 4=开发者选项(或卸载), 5=卸载 Deck 搭子
 	confirmUninstall  bool
 	devMode           bool
 	showClashTab      bool
 	versionTapCount   int
-	pushServer        *clash.PushServer
-	qrBitmap          *ui.Bitmap
-	qrURL             string
-	qrOpen            bool
+
+	// Auto-update (mygo.Updater)
+	updateChecking   bool
+	updateInstalling bool
+	updateReady      bool
+	updateProgress   string
+	pendingUpdate    *mygo.Update
+	pushServer       *clash.PushServer
+	qrBitmap         *ui.Bitmap
+	qrURL            string
+	qrOpen           bool
 
 	// File Manager Module
 	fmDir             string
@@ -568,11 +577,106 @@ func (app *AppState) triggerSettingsToggleClashTab() {
 	mygo.Haptics.Selection()
 }
 
+func (app *AppState) triggerSettingsUpdate() {
+	if app.updateReady {
+		app.statusMsg = "正在重启 Deck 搭子以应用新版本..."
+		mygo.App.Relaunch()
+		return
+	}
+	if app.updateChecking || app.updateInstalling {
+		return
+	}
+
+	// Step 2: already found an update -> download, verify Ed25519 signature, and install atomically
+	if app.pendingUpdate != nil {
+		up := app.pendingUpdate
+		app.updateInstalling = true
+		app.updateProgress = "正在连接更新服务器..."
+		app.statusMsg = fmt.Sprintf("正在下载 v%s 更新包...", up.Version)
+
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			defer cancel()
+
+			var lastTick time.Time
+			err := up.Install(ctx, func(downloaded, total int64) {
+				now := time.Now()
+				if now.Sub(lastTick) < 120*time.Millisecond && downloaded < total {
+					return
+				}
+				lastTick = now
+				msg := fmt.Sprintf("已下载 %.1f MB", float64(downloaded)/(1024*1024))
+				if total > 0 {
+					pct := float64(downloaded) * 100 / float64(total)
+					msg = fmt.Sprintf("已下载 %.1f / %.1f MB (%.0f%%)",
+						float64(downloaded)/(1024*1024),
+						float64(total)/(1024*1024),
+						pct)
+				}
+				if app.win != nil {
+					app.win.Update(func() {
+						app.updateProgress = msg
+					})
+				}
+			})
+
+			if app.win != nil {
+				app.win.Update(func() {
+					app.updateInstalling = false
+					if err != nil {
+						app.updateProgress = ""
+						app.statusMsg = fmt.Sprintf("更新安装失败: %v", err)
+						return
+					}
+					app.pendingUpdate = nil
+					app.updateReady = true
+					app.updateProgress = ""
+					app.statusMsg = fmt.Sprintf("v%s 安装完成！再次按 A 或点击立即重启生效", up.Version)
+					mygo.Haptics.Success()
+				})
+			}
+		}()
+		return
+	}
+
+	// Step 1: check manifest for a newer version
+	if !mygo.Updater.Enabled() {
+		app.statusMsg = "当前构建未启用应用内自动更新（请使用官方发布包）"
+		return
+	}
+	app.updateChecking = true
+	app.statusMsg = "正在检查更新..."
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		up, err := mygo.Updater.Check(ctx)
+		if app.win != nil {
+			app.win.Update(func() {
+				app.updateChecking = false
+				if err != nil {
+					app.statusMsg = fmt.Sprintf("检查更新失败: %v", err)
+					return
+				}
+				if up == nil {
+					app.statusMsg = fmt.Sprintf("当前已是最新版本 (%s)", AppVersion)
+					mygo.Haptics.Light()
+					return
+				}
+				app.pendingUpdate = up
+				app.statusMsg = fmt.Sprintf("发现新版本 v%s！再次按 A 或点击立即下载安装", up.Version)
+				mygo.Haptics.Success()
+			})
+		}
+	}()
+}
+
 func (app *AppState) uninstallFocusIdx() int {
 	if app.devMode {
-		return 4
+		return 5
 	}
-	return 3
+	return 4
 }
 
 func (app *AppState) settingsMaxFocus() int {
@@ -776,14 +880,16 @@ func (app *AppState) startGamepadPoller() {
 							case 1:
 								app.triggerSettingsAuthorizeRootctl()
 							case 2:
-								app.triggerSettingsVersionTap()
+								app.triggerSettingsUpdate()
 							case 3:
+								app.triggerSettingsVersionTap()
+							case 4:
 								if app.devMode {
 									app.triggerSettingsToggleClashTab()
 								} else {
 									app.triggerSettingsUninstall()
 								}
-							case 4:
+							case 5:
 								if app.devMode {
 									app.triggerSettingsUninstall()
 								}

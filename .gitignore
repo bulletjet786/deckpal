@@ -1,6 +1,7 @@
 # Binaries
 /deckpal
 /deckpal-*
+/dist/
 
 # OS artifacts
 .DS_Store
