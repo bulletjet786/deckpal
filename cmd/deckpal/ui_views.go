@@ -997,7 +997,8 @@ func (app *AppState) viewFiles(c *ui.Context) {
 					ui.Text(c, "快捷位置").FontSize(12).Bold().TextColor(ui.Hex("#64748B"))
 
 					const maxShortcutRows = 10
-					scTotal := len(app.fmShortcuts)
+					shortcuts := app.fmShortcuts
+					scTotal := len(shortcuts)
 					scStart := 0
 					if app.fmShortcutIdx >= maxShortcutRows {
 						scStart = app.fmShortcutIdx - maxShortcutRows + 1
@@ -1011,9 +1012,10 @@ func (app *AppState) viewFiles(c *ui.Context) {
 						}
 					}
 
+					clickedShortcut := -1
 					for i := scStart; i < scEnd; i++ {
 						idx := i
-						shortcut := app.fmShortcuts[idx]
+						shortcut := shortcuts[idx]
 						isFocused := (app.fmPanel == 0 && app.fmShortcutIdx == idx && !app.fmActionOpen)
 						isActiveDir := (app.fmDir == filepath.Clean(shortcut.Path))
 
@@ -1044,10 +1046,13 @@ func (app *AppState) viewFiles(c *ui.Context) {
 						})
 
 						if btn.Clicked() {
-							app.fmShortcutIdx = idx
-							app.fmPanel = 1
-							app.fmOpenDir(shortcut.Path)
+							clickedShortcut = idx
 						}
+					}
+					if clickedShortcut >= 0 && clickedShortcut < len(shortcuts) {
+						app.fmShortcutIdx = clickedShortcut
+						app.fmPanel = 1
+						app.fmOpenDir(shortcuts[clickedShortcut].Path)
 					}
 
 					if scTotal > maxShortcutRows {
@@ -1237,7 +1242,8 @@ func (app *AppState) viewFiles(c *ui.Context) {
 						if app.fmActionOpen {
 							visibleRows = 7
 						}
-						total := len(app.fmEntries)
+						entries := app.fmEntries
+						total := len(entries)
 						start := 0
 						if app.fmSelectedIdx >= visibleRows {
 							start = app.fmSelectedIdx - visibleRows + 1
@@ -1251,9 +1257,10 @@ func (app *AppState) viewFiles(c *ui.Context) {
 							}
 						}
 
+						clickedEntry := -1
 						for i := start; i < end; i++ {
 							idx := i
-							entry := app.fmEntries[idx]
+							entry := entries[idx]
 							focused := (app.fmPanel == 1 && app.fmSelectedIdx == idx)
 
 							row := ui.ButtonBase(c).
@@ -1309,13 +1316,17 @@ func (app *AppState) viewFiles(c *ui.Context) {
 							})
 
 							if row.Clicked() {
-								app.fmPanel = 1
-								app.fmSelectedIdx = idx
-								if entry.IsDir {
-									app.fmOpenDir(entry.Path)
-								} else {
-									app.fmOpenActionMenu()
-								}
+								clickedEntry = idx
+							}
+						}
+						if clickedEntry >= 0 && clickedEntry < len(entries) {
+							entry := entries[clickedEntry]
+							app.fmPanel = 1
+							app.fmSelectedIdx = clickedEntry
+							if entry.IsDir {
+								app.fmOpenDir(entry.Path)
+							} else {
+								app.fmOpenActionMenu()
 							}
 						}
 
