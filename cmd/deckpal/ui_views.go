@@ -1406,9 +1406,9 @@ func (app *AppState) viewFilesReceive(c *ui.Context) {
 
 							ui.Text(c, "直接把软件、压缩包或 Mod 拖入浏览器窗口即可满速上传。").
 								FontSize(13).TextColor(ui.Hex("#CBD5E1"))
-							ui.Text(c, fmt.Sprintf("固定保存目录：%s", app.fmRecvDir)).
+							ui.Text(c, fmt.Sprintf("保存目录：%s", app.fmRecvDir)).
 								FontSize(12).TextColor(ui.Hex("#64748B"))
-							ui.Text(c, "仅支持上传，不开放下载；按 B 返回后自动关闭端口并定位到下载目录。").
+							ui.Text(c, "仅支持上传，不开放下载；按 B 返回后自动关闭端口并刷新当前目录。").
 								FontSize(12).TextColor(ui.Hex("#64748B"))
 						})
 					})

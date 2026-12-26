@@ -406,7 +406,10 @@ func (app *AppState) fmOpenReceive() {
 	app.fmActionOpen = false
 	app.fmConfirmDelete = false
 
-	recvDir := files.GetReceiveDir()
+	recvDir := app.fmDir
+	if recvDir == "" {
+		recvDir = files.GetReceiveDir()
+	}
 	rs, err := files.StartReceiveServer(recvDir, func(name string, size int64) {
 		if app.win != nil {
 			app.win.Update(func() {
@@ -415,7 +418,7 @@ func (app *AppState) fmOpenReceive() {
 				if len(app.fmRecvRecent) > 4 {
 					app.fmRecvRecent = app.fmRecvRecent[:4]
 				}
-				app.statusMsg = fmt.Sprintf("已接收「%s」至下载目录", name)
+				app.statusMsg = fmt.Sprintf("已接收「%s」至当前目录", name)
 				mygo.Haptics.Success()
 			})
 		}

@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"deckpal/pkg/clash"
@@ -1195,6 +1196,9 @@ func bootstrapLocalFiles() {
 }
 
 func runGUI() error {
+	// 确保 mygo.App.Version() 与编译版本号严格一致，防止 Updater.Check 误判版本。
+	mygo.App.SetVersion(strings.TrimPrefix(AppVersion, "v"))
+
 	// 防止 SteamOS 游戏模式注入 GTK_IM_MODULE=Steam 后，mygo 窗口首次获焦即触发
 	// gtk_im_context_focus_in 导致一打开应用就弹出虚拟键盘/输入法框。
 	_ = os.Setenv("GTK_IM_MODULE", "gtk-im-context-simple")

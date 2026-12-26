@@ -38,6 +38,7 @@ echo "[3/4] Building deckpal-linux v${VERSION} (with embedded rootctl + mygo.Upd
 LDFLAGS="-X main.AppVersion=v${VERSION}"
 LDFLAGS="${LDFLAGS} -X github.com/egoist/mygo.production=1"
 LDFLAGS="${LDFLAGS} -X github.com/egoist/mygo.packageName=DeckPal"
+LDFLAGS="${LDFLAGS} -X github.com/egoist/mygo.packageIdentifier=tools.gamedev.deckpal"
 LDFLAGS="${LDFLAGS} -X github.com/egoist/mygo.packageVersion=${VERSION}"
 LDFLAGS="${LDFLAGS} -X github.com/egoist/mygo.packageUpdateFeed=${UPDATE_FEED}"
 LDFLAGS="${LDFLAGS} -X github.com/egoist/mygo.packageUpdateKey=${UPDATE_PUBKEY}"
