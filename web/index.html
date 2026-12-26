@@ -614,10 +614,6 @@ mv ~/.local/share/deckpal/deckpal.new ~/.local/share/deckpal/deckpal &amp;&amp; 
       <h2 class="section-title">常见问题</h2>
       <div class="faq-list">
         <details>
-          <summary>后续怎么更新到最新版？</summary>
-          <p>再次双击桌面上的 <code>DeckPalInstaller.desktop</code>，或重新执行上面的终端一行命令即可原子替换升级。你的配置不会丢失，已授权的 <code>deckpal-rootctl</code> 也会在启动时通过 Ed25519 验签自动继承 Root 权限。</p>
-        </details>
-        <details>
           <summary>为什么 Root 授权一次后，SteamOS 系统大更新也不会失效？</summary>
           <p>SteamOS 系统 OTA 升级只替换只读根分区 <code>/</code>，不会触碰用户主目录 <code>/home</code>。<code>deckpal-rootctl</code> 安装在 <code>~/.local/share/deckpal/bin/</code> 下，因此系统更新后权限天然保留。</p>
         </details>
