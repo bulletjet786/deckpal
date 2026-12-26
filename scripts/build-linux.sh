@@ -5,25 +5,9 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
 VERSION="${VERSION:-0.1.0}"
-CHANNEL="${CHANNEL:-stable}"
 RELEASE_NOTES="${RELEASE_NOTES:-}"
-
-case "$CHANNEL" in
-  stable)
-    URL_PREFIX="${URL_PREFIX:-https://deckpal.gamedev.tools/releases}"
-    OUT_DIR="${OUT_DIR:-dist/releases}"
-    ;;
-  beta)
-    URL_PREFIX="${URL_PREFIX:-https://deckpal.gamedev.tools/releases/beta}"
-    OUT_DIR="${OUT_DIR:-dist/releases/beta}"
-    ;;
-  *)
-    echo "ERROR: unsupported CHANNEL='$CHANNEL' (use 'stable' or 'beta')" >&2
-    exit 1
-    ;;
-esac
-
-# Default compiled-in feed always points to stable; users can switch to beta in Developer Options.
+URL_PREFIX="${URL_PREFIX:-https://deckpal.gamedev.tools/releases}"
+OUT_DIR="${OUT_DIR:-dist/releases}"
 UPDATE_FEED="${UPDATE_FEED:-https://deckpal.gamedev.tools/releases/update-linux-amd64.json}"
 
 KEY_PATH="${DECKPAL_ROOTCTL_KEY:-$ROOT_DIR/.keys/rootctl-ed25519.key}"
@@ -50,7 +34,7 @@ mkdir -p pkg/rootctl/assets
 go run ./cmd/rootctl-sign sign --key "$KEY_PATH" --in "$TMP_BIN" --out pkg/rootctl/assets/rootctl.sig
 gzip -9 -c "$TMP_BIN" > pkg/rootctl/assets/rootctl.gz
 
-echo "[3/4] Building deckpal-linux v${VERSION} (channel=${CHANNEL}, embedded rootctl + mygo.Updater)..."
+echo "[3/4] Building deckpal-linux v${VERSION} (with embedded rootctl + mygo.Updater)..."
 LDFLAGS="-X main.AppVersion=v${VERSION}"
 LDFLAGS="${LDFLAGS} -X github.com/egoist/mygo.production=1"
 LDFLAGS="${LDFLAGS} -X github.com/egoist/mygo.packageName=DeckPal"
@@ -60,7 +44,7 @@ LDFLAGS="${LDFLAGS} -X github.com/egoist/mygo.packageUpdateKey=${UPDATE_PUBKEY}"
 
 GOOS=linux GOARCH=amd64 go build -tags embed_rootctl -ldflags="${LDFLAGS}" -o deckpal-linux ./cmd/deckpal
 
-echo "[4/4] Packaging mygo.Updater tar.gz archive & signed manifest (${CHANNEL})..."
+echo "[4/4] Packaging mygo.Updater tar.gz archive & signed manifest..."
 go run ./cmd/rootctl-sign release \
   --key "$KEY_PATH" \
   --bin deckpal-linux \

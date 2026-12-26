@@ -233,36 +233,8 @@ func (app *AppState) view(c *ui.Context) {
 
 					ui.Spacer(c)
 
-					// 右侧极简状态呼吸灯胶囊（仅在显示网络加速界面时呈现）
-					if app.showClashTab {
-						dotColor := ui.Hex("#64748B")
-						dotGlow := ui.RGBA(0, 0, 0, 0)
-						statusText := "加速未开启"
-						textColor := ui.Hex("#94A3B8")
-						if app.clashActive {
-							dotColor = ui.Hex("#34D399")
-							dotGlow = ui.RGBA(52, 211, 153, 0.65)
-							statusText = "加速运行中"
-							textColor = ui.Hex("#E2E8F0")
-						}
-						ui.Row(c).
-							AlignItems(ui.Center).
-							Gap(8).
-							Padding(7, 15).
-							Radius(999).
-							Background(ui.RGBA(255, 255, 255, 0.05)).
-							Border(1, ui.RGBA(255, 255, 255, 0.09)).
-							Children(func() {
-								ui.Box(c).
-									Size(8, 8).
-									Radius(4).
-									Background(dotColor).
-									Shadow(0, 0, 10, 0, dotGlow)
-								ui.Text(c, statusText).FontSize(13).TextColor(textColor)
-							})
-					} else {
-						ui.Box(c).Width(116)
-					}
+					// 右侧占位（与左侧品牌区对称，保持顶部胶囊导航居中）
+					ui.Box(c).Width(116)
 				})
 
 			// 2. 主舞台区域
@@ -883,11 +855,7 @@ func (app *AppState) viewSettings(c *ui.Context) {
 
 					// Row 2: 检查更新（基于 mygo.Updater：Ed25519 验签 + 原子替换 + 热重启）
 					upTitle := "检查更新"
-					channelLabel := "正式版通道"
-					if app.betaChannel {
-						channelLabel = "测试版通道 (Beta)"
-					}
-					upSub := fmt.Sprintf("当前版本 %s · %s · 支持应用内一键更新", AppVersion, channelLabel)
+					upSub := fmt.Sprintf("当前版本 %s · 支持应用内一键更新", AppVersion)
 					upPill := "检查"
 					upBg := ui.RGBA(255, 255, 255, 0.08)
 					upFg := ui.Hex("#E2E8F0")
@@ -976,14 +944,6 @@ func (app *AppState) viewSettings(c *ui.Context) {
 							app.settingsFocus = 4
 							app.confirmUninstall = false
 							app.triggerSettingsToggleClashTab()
-						}
-
-						if renderListRow(c, "接收测试版更新（Beta）", "从测试通道获取抢先体验版本，关闭后切回正式版通道", app.settingsFocus == 5, func() {
-							renderToggleSwitch(c, app.betaChannel)
-						}) {
-							app.settingsFocus = 5
-							app.confirmUninstall = false
-							app.triggerSettingsToggleBetaChannel()
 						}
 					})
 			}
