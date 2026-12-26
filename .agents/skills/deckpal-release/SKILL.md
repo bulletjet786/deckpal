@@ -68,26 +68,18 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go vet -tags embed_rootctl ./...
 使用 `curl -fS -X PUT --upload-file ...` 上传至：
 `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/r2/buckets/deckpal/objects/<KEY>`
 
-**必须严格按以下顺序上传**：
+**必须严格按以下顺序上传**（一键安装器 `install.sh` 与应用内 `mygo.Updater` 均通过 `update-linux-amd64.json` 拉取同一个 `.tar.gz`，无需重复上传未压缩二进制）：
 
-1. **带版本号的 OTA 更新包**（不可变长缓存）：
+1. **带版本号的压缩安装包**（不可变长缓存）：
    - Key：`releases/vX.Y.Z/deckpal-linux-amd64.tar.gz`
    - 文件：`dist/releases/vX.Y.Z/deckpal-linux-amd64.tar.gz`
    - 请求头：`Content-Type: application/gzip`、`Cache-Control: public, max-age=31536000, immutable`
-2. **带版本号的原始二进制**（历史归档）：
-   - Key：`releases/vX.Y.Z/deckpal-linux`
-   - 文件：`deckpal-linux`
-   - 请求头：`Content-Type: application/octet-stream`、`Cache-Control: public, max-age=31536000, immutable`
-3. **最新版一键安装器二进制**（供 `DeckPalInstaller.desktop` 拉取）：
-   - Key：`releases/latest/deckpal-linux`
-   - 文件：`deckpal-linux`
-   - 请求头：`Content-Type: application/octet-stream`、`Cache-Control: public, max-age=300`
-4. **OTA 更新清单（必须最后上传）**：
+2. **OTA / 安装器统一更新清单（必须最后上传）**：
    - Key：`releases/update-linux-amd64.json`
    - 文件：`dist/releases/update-linux-amd64.json`
    - 请求头：`Content-Type: application/json; charset=utf-8`、`Cache-Control: public, max-age=60`
 
-*(如果本次同时修改了 `scripts/DeckPalInstaller.desktop` 或 `web/index.html`，同步上传到 `releases/latest/DeckPalInstaller.desktop` 与/或 `index.html`，缓存头使用 `Cache-Control: public, max-age=0, must-revalidate`。)*
+*(如果本次同时修改了 `scripts/install.sh`、`scripts/DeckPalInstaller.desktop` 或 `web/index.html`，同步上传到 `releases/latest/install.sh`、`releases/latest/DeckPalInstaller.desktop` 与/或 `index.html`，缓存头使用 `Cache-Control: public, max-age=0, must-revalidate`。)*
 
 ---
 
@@ -99,12 +91,11 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go vet -tags embed_rootctl ./...
    ```json
    {
      "files": [
-       "https://deckpal.gamedev.tools/releases/update-linux-amd64.json",
-       "https://deckpal.gamedev.tools/releases/latest/deckpal-linux"
+       "https://deckpal.gamedev.tools/releases/update-linux-amd64.json"
      ]
    }
    ```
-   *(若同步更新了官网或安装器，一并加入 `https://deckpal.gamedev.tools/`、`https://deckpal.gamedev.tools/index.html`、`https://deckpal.gamedev.tools/releases/latest/DeckPalInstaller.desktop`。)*
+   *(若同步更新了官网或安装器，一并加入 `https://deckpal.gamedev.tools/`、`https://deckpal.gamedev.tools/index.html`、`https://deckpal.gamedev.tools/releases/latest/install.sh`、`https://deckpal.gamedev.tools/releases/latest/DeckPalInstaller.desktop`。)*
 
 ---
 

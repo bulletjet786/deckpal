@@ -83,32 +83,36 @@ else
   echo "  OK: No deckpal-clash.service and no running mihomo proxy"
 fi
 
-# Verify landing page & installer .desktop are reachable directly
+# Verify landing page & installer .desktop -> install.sh -> update manifest are reachable directly
 INSTALLER_FILE="${TEST_HOME}/DeckPalInstaller.desktop"
 curl -fsSL --connect-timeout 10 "$INSTALLER_URL" -o "$INSTALLER_FILE"
-if grep -q 'deckpal.gamedev.tools/releases/latest/install.sh' "$INSTALLER_FILE"; then
-  INSTALL_SH="${TEST_HOME}/install.sh"
-  curl -fsSL --connect-timeout 10 "https://deckpal.gamedev.tools/releases/latest/install.sh" -o "$INSTALL_SH"
-  bash -n "$INSTALL_SH"
-  DOWNLOAD_URL="$(grep -oE 'https://[^"]+deckpal-linux' "$INSTALL_SH" | head -n1)"
-  echo "  OK: Fetched DeckPalInstaller.desktop -> install.sh (URL=${DOWNLOAD_URL})"
-else
-  grep -q 'deckpal.gamedev.tools/releases/latest/deckpal-linux' "$INSTALLER_FILE"
-  DOWNLOAD_URL="$(grep -oE 'https://[^"]+deckpal-linux' "$INSTALLER_FILE" | head -n1)"
-  echo "  OK: Fetched DeckPalInstaller.desktop (URL=${DOWNLOAD_URL})"
-fi
+grep -q 'deckpal.gamedev.tools/releases/latest/install.sh' "$INSTALLER_FILE"
+INSTALL_SH="${TEST_HOME}/install.sh"
+curl -fsSL --connect-timeout 10 "https://deckpal.gamedev.tools/releases/latest/install.sh" -o "$INSTALL_SH"
+bash -n "$INSTALL_SH"
+MANIFEST_URL="$(grep -oE 'https://[^"]+update-linux-amd64\.json' "$INSTALL_SH" | head -n1)"
+MANIFEST_JSON="$(curl -fsSL --connect-timeout 10 "$MANIFEST_URL")"
+ARCHIVE_URL="$(printf '%s\n' "$MANIFEST_JSON" | grep -oE '"url"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n1 | sed -E 's/.*"([^"]+)"$/\1/')"
+test -n "$ARCHIVE_URL"
+echo "  OK: Fetched DeckPalInstaller.desktop -> install.sh -> manifest (ARCHIVE_URL=${ARCHIVE_URL})"
 
 run_install() {
   local phase="$1"
   local install_dir="${TEST_HOME}/.local/share/deckpal"
   local target="${install_dir}/deckpal"
   local tmp="${install_dir}/deckpal.downloading"
+  local tmp_tgz="${install_dir}/deckpal.tar.gz.downloading"
+  local tmp_dir="${install_dir}/.extract.$$"
 
   mkdir -p "$install_dir" "${TEST_HOME}/Desktop"
   if [[ -n "$REMOTE_LOCAL_BIN" ]]; then
     cp "$REMOTE_LOCAL_BIN" "$tmp"
   else
-    curl -fsSL --connect-timeout 10 --retry 2 "$DOWNLOAD_URL" -o "$tmp"
+    curl -fsSL --connect-timeout 10 --retry 2 "$ARCHIVE_URL" -o "$tmp_tgz"
+    rm -rf "$tmp_dir" && mkdir -p "$tmp_dir"
+    tar -xzf "$tmp_tgz" -C "$tmp_dir"
+    mv "$tmp_dir/deckpal" "$tmp"
+    rm -rf "$tmp_dir" "$tmp_tgz"
   fi
   test -s "$tmp"
   chmod +x "$tmp"
