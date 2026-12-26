@@ -123,11 +123,7 @@ func newAppState() *AppState {
 	preferences.Get("show_clash_tab", &app.showClashTab)
 
 	// 静默完成免密自举初始化：同步 SUID Root 执行器（已授权旧版会自动验签自升级）、写入桌面快捷方式；仅开启网络加速时按需解压内核/WebUI
-	if rootctl.HasEmbeddedBinary {
-		if err := rootctl.ExtractAndSync(); err != nil {
-			log.Printf("[rootctl] 同步 Root 执行器警告: %v", err)
-		}
-	}
+	bootstrapLocalFiles()
 	app.rootctlAuthorized = rootctl.IsAuthorized()
 	app.clashConfigured = clash.IsSystemServiceConfigured()
 
@@ -135,9 +131,6 @@ func newAppState() *AppState {
 		if err := clash.ExtractAssets(); err != nil {
 			log.Printf("[clash] 资源提取警告: %v", err)
 		}
-	}
-	if exePath, err := os.Executable(); err == nil {
-		_, _ = steam.EnsureDesktopEntry(exePath)
 	}
 
 	if app.showClashTab {
@@ -1117,9 +1110,45 @@ func newRootCmd() *cobra.Command {
 				return nil
 			},
 		},
+		&cobra.Command{
+			Use:   "uninstall",
+			Short: "Completely uninstall DeckPal, its config, desktop entry, and system service",
+			Args:  cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				desktopPath, _ := steam.GetDesktopEntryPath()
+				if err := clash.UninstallAll(desktopPath); err != nil {
+					return fmt.Errorf("uninstall failed: %w", err)
+				}
+				log.Println("[DeckPal] Uninstalled DeckPal cleanly!")
+				return nil
+			},
+		},
+		&cobra.Command{
+			Use:    "bootstrap",
+			Short:  "Run first-launch local initialization (rootctl sync & desktop entry) without GUI",
+			Hidden: true,
+			Args:   cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				bootstrapLocalFiles()
+				return nil
+			},
+		},
 	)
 
 	return rootCmd
+}
+
+func bootstrapLocalFiles() {
+	if rootctl.HasEmbeddedBinary {
+		if err := rootctl.ExtractAndSync(); err != nil {
+			log.Printf("[rootctl] 同步 Root 执行器警告: %v", err)
+		}
+	}
+	if exePath, err := os.Executable(); err == nil {
+		if _, err := steam.EnsureDesktopEntry(exePath); err != nil {
+			log.Printf("[steam] 写入桌面快捷方式警告: %v", err)
+		}
+	}
 }
 
 func runGUI() error {
