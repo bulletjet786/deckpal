@@ -104,7 +104,7 @@ run_install() {
   local target="${install_dir}/deckpal"
   local tmp="${install_dir}/deckpal.downloading"
 
-  mkdir -p "$install_dir"
+  mkdir -p "$install_dir" "${TEST_HOME}/Desktop"
   if [[ -n "$REMOTE_LOCAL_BIN" ]]; then
     cp "$REMOTE_LOCAL_BIN" "$tmp"
   else
@@ -126,9 +126,11 @@ run_install() {
     test -x "${install_dir}/bin/deckpal-rootctl"
     test -s "${install_dir}/icon.png"
     test -s "${TEST_HOME}/.local/share/applications/deckpal.desktop"
+    test -x "${TEST_HOME}/Desktop/DeckPal.desktop"
     grep -q "Exec=${target}" "${TEST_HOME}/.local/share/applications/deckpal.desktop"
     grep -q "Icon=${install_dir}/icon.png" "${TEST_HOME}/.local/share/applications/deckpal.desktop"
-    echo "  [${phase}] Verified deckpal-rootctl, icon.png, and deckpal.desktop"
+    grep -q "Exec=${target}" "${TEST_HOME}/Desktop/DeckPal.desktop"
+    echo "  [${phase}] Verified deckpal-rootctl, icon.png, deckpal.desktop, and Desktop/DeckPal.desktop"
   else
     echo "  [${phase}] NOTE: Remote binary does not include 'bootstrap' subcommand yet; skipping bootstrap check"
   fi
@@ -150,7 +152,8 @@ for p in \
   "${TEST_HOME}/.local/share/deckpal" \
   "${TEST_HOME}/.config/deckpal" \
   "${TEST_HOME}/.cache/deckpal" \
-  "${TEST_HOME}/.local/share/applications/deckpal.desktop"; do
+  "${TEST_HOME}/.local/share/applications/deckpal.desktop" \
+  "${TEST_HOME}/Desktop/DeckPal.desktop"; do
   if [[ -e "$p" ]]; then
     echo "FAIL: Residue found after uninstall: $p" >&2
     exit 1

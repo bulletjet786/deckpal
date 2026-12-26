@@ -11,6 +11,7 @@ func TestUninstallAll_InstallUninstallReinstallWithoutClashService(t *testing.T)
 	t.Setenv("HOME", tmpHome)
 
 	desktopPath := filepath.Join(tmpHome, ".local", "share", "applications", "deckpal.desktop")
+	desktopShortcutPath := filepath.Join(tmpHome, "Desktop", "DeckPal.desktop")
 
 	simulateInstall := func(t *testing.T) {
 		t.Helper()
@@ -20,7 +21,8 @@ func TestUninstallAll_InstallUninstallReinstallWithoutClashService(t *testing.T)
 			filepath.Join(GetDeckPalDir(), "bin", "deckpal-rootctl"): "rootctl-bytes",
 			filepath.Join(GetDeckPalConfigDir(), "preferences.json"): `{"show_clash_tab":false}`,
 			filepath.Join(tmpHome, ".cache", "deckpal", "tmp.dat"):   "cache-bytes",
-			desktopPath: "[Desktop Entry]\nName=Deck 搭子\n",
+			desktopPath:         "[Desktop Entry]\nName=Deck 搭子\n",
+			desktopShortcutPath: "[Desktop Entry]\nName=Deck 搭子\n",
 		}
 		for p, content := range files {
 			if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
@@ -39,6 +41,7 @@ func TestUninstallAll_InstallUninstallReinstallWithoutClashService(t *testing.T)
 			GetDeckPalConfigDir(),
 			filepath.Join(tmpHome, ".cache", "deckpal"),
 			desktopPath,
+			desktopShortcutPath,
 		}
 		for _, p := range paths {
 			if _, err := os.Stat(p); !os.IsNotExist(err) {

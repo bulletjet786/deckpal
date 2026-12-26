@@ -36,7 +36,7 @@ func EnsureAppIcon() (string, error) {
 	return iconPath, nil
 }
 
-// GetDesktopEntryPath returns the path to DeckPal's .desktop launcher file.
+// GetDesktopEntryPath returns the path to DeckPal's application menu .desktop launcher file.
 func GetDesktopEntryPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -45,8 +45,17 @@ func GetDesktopEntryPath() (string, error) {
 	return filepath.Join(home, ".local", "share", "applications", "deckpal.desktop"), nil
 }
 
-// EnsureDesktopEntry writes ~/.local/share/applications/deckpal.desktop (with the bundled app icon)
-// and returns its path.
+// GetDesktopShortcutPath returns the path to DeckPal's Desktop icon shortcut (~/Desktop/DeckPal.desktop).
+func GetDesktopShortcutPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, "Desktop", "DeckPal.desktop"), nil
+}
+
+// EnsureDesktopEntry writes ~/.local/share/applications/deckpal.desktop and ~/Desktop/DeckPal.desktop
+// (with the bundled app icon) and returns the application menu entry path.
 func EnsureDesktopEntry(exePath string) (string, error) {
 	desktopPath, err := GetDesktopEntryPath()
 	if err != nil {
@@ -73,6 +82,19 @@ Categories=Game;Utility;
 	if err := os.WriteFile(desktopPath, []byte(content), 0755); err != nil {
 		return "", err
 	}
+
+	// Also place an executable shortcut directly on ~/Desktop so users can reopen DeckPal anytime.
+	if shortcutPath, err := GetDesktopShortcutPath(); err == nil {
+		if info, statErr := os.Stat(filepath.Dir(shortcutPath)); statErr == nil && info.IsDir() {
+			_ = os.WriteFile(shortcutPath, []byte(content), 0755)
+		}
+	}
+
+	// Best-effort refresh of KDE/Freedesktop application menu cache.
+	if _, err := exec.LookPath("update-desktop-database"); err == nil {
+		_ = exec.Command("update-desktop-database", filepath.Dir(desktopPath)).Run()
+	}
+
 	return desktopPath, nil
 }
 

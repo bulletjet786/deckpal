@@ -281,14 +281,15 @@ func UninstallAll(desktopEntryPath string) error {
 	if err := UninstallSystemService(); err != nil {
 		return err
 	}
-	// 2. Remove desktop entry, entire ~/.config/deckpal, ~/.cache/deckpal, and ~/.local/share/deckpal (including self binary)
+	// 2. Remove desktop entry, desktop shortcut, entire ~/.config/deckpal, ~/.cache/deckpal, and ~/.local/share/deckpal (including self binary)
 	if desktopEntryPath != "" {
 		_ = os.Remove(desktopEntryPath)
 	}
-	_ = os.RemoveAll(GetDeckPalConfigDir())
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		_ = os.Remove(filepath.Join(home, "Desktop", "DeckPal.desktop"))
 		_ = os.RemoveAll(filepath.Join(home, ".cache", "deckpal"))
 	}
+	_ = os.RemoveAll(GetDeckPalConfigDir())
 	_ = os.RemoveAll(GetDeckPalDir())
 	return nil
 }
