@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -18,37 +17,23 @@ type Game struct {
 	AppID      string `json:"appid"`
 	Name       string `json:"name"`
 	InstallDir string `json:"installdir"`
-	Path       string `json:"path"`      // Library folder path
+	Path       string `json:"path"`       // Library folder path
 	CoverPath  string `json:"cover_path"` // Path to vertical capsule cover (library_600x900.jpg)
 	HasCover   bool   `json:"has_cover"`
 }
 
-// SystemPaths contains standard Steam installation roots across OSes.
+// GetSteamRootPaths returns standard Steam installation roots on SteamOS.
 func GetSteamRootPaths() []string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil
 	}
 
-	switch runtime.GOOS {
-	case "linux":
-		return []string{
-			filepath.Join(home, ".local/share/Steam"),
-			filepath.Join(home, ".steam/steam"),
-			filepath.Join(home, ".steam/root"),
-			filepath.Join(home, ".var/app/com.valvesoftware.Steam/.local/share/Steam"), // Flatpak
-		}
-	case "darwin":
-		return []string{
-			filepath.Join(home, "Library/Application Support/Steam"),
-		}
-	case "windows":
-		return []string{
-			`C:\Program Files (x86)\Steam`,
-			`C:\Program Files\Steam`,
-		}
-	default:
-		return []string{filepath.Join(home, ".local/share/Steam")}
+	return []string{
+		filepath.Join(home, ".local/share/Steam"),
+		filepath.Join(home, ".steam/steam"),
+		filepath.Join(home, ".steam/root"),
+		filepath.Join(home, ".var/app/com.valvesoftware.Steam/.local/share/Steam"), // Flatpak
 	}
 }
 
@@ -243,19 +228,9 @@ func LaunchGame(appid string) error {
 	url := fmt.Sprintf("steam://rungameid/%s", appid)
 
 	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "linux":
-		// On Steam Deck / Linux, try steam first, fallback to xdg-open
-		if _, err := exec.LookPath("steam"); err == nil {
-			cmd = exec.Command("steam", url)
-		} else {
-			cmd = exec.Command("xdg-open", url)
-		}
-	case "darwin":
-		cmd = exec.Command("open", url)
-	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
-	default:
+	if _, err := exec.LookPath("steam"); err == nil {
+		cmd = exec.Command("steam", url)
+	} else {
 		cmd = exec.Command("xdg-open", url)
 	}
 

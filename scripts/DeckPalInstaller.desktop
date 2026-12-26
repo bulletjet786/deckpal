@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Install DeckPal
+Name[zh_CN]=安装 / 更新 Deck 搭子
+Comment=One-click installer & updater for DeckPal on SteamOS
+Comment[zh_CN]=一键安装或更新 Deck 搭子掌机工具箱
+Icon=steam
+Type=Application
+Terminal=false
+Categories=Utility;
+Exec=bash -c "curl -fsSL --connect-timeout 10 https://deckpal.gamedev.tools/releases/latest/install.sh | bash || zenity --error --title=DeckPal --text=下载安装脚本失败，请检查网络连接后重试。"

@@ -27,11 +27,14 @@ func TestGenerateDefaultConfig(t *testing.T) {
 
 func TestGenerateServiceUnitContent(t *testing.T) {
 	unit := GenerateServiceUnitContent()
-	if !strings.Contains(unit, "ExecStart=%h/.local/share/deckhero/bin/mihomo") {
-		t.Error("expected mihomo path in service unit")
+	if !strings.Contains(unit, "User=root") {
+		t.Error("expected User=root in system service unit")
 	}
-	if !strings.Contains(unit, "WantedBy=default.target") {
-		t.Error("expected default.target in service unit")
+	if !strings.Contains(unit, GetMihomoBinPath()) {
+		t.Errorf("expected mihomo path %s in service unit", GetMihomoBinPath())
+	}
+	if !strings.Contains(unit, "WantedBy=multi-user.target") {
+		t.Error("expected multi-user.target in system service unit")
 	}
 }
 
@@ -59,5 +62,34 @@ func TestCheckControllerMock(t *testing.T) {
 	}
 	if ver == nil || ver.Version != "v1.18.0" {
 		t.Errorf("expected version v1.18.0, got %+v", ver)
+	}
+}
+
+func TestMergeSubscriptionConfig(t *testing.T) {
+	sample := `mixed-port: 9999
+external-controller: 0.0.0.0:1234
+secret: "old"
+proxies:
+  - name: "SG-1"
+    type: direct
+`
+	merged, err := MergeSubscriptionConfig(sample)
+	if err != nil {
+		t.Fatalf("MergeSubscriptionConfig failed: %v", err)
+	}
+	if !strings.Contains(merged, "external-controller: 127.0.0.1:9090") {
+		t.Error("expected DeckPal external-controller")
+	}
+	if !strings.Contains(merged, `external-ui: "ui"`) {
+		t.Error("expected DeckPal external-ui")
+	}
+	if !strings.Contains(merged, "tun:") {
+		t.Error("expected TUN block injected when missing")
+	}
+	if !strings.Contains(merged, `name: "SG-1"`) {
+		t.Error("expected user proxy preserved")
+	}
+	if strings.Contains(merged, "0.0.0.0:1234") {
+		t.Error("expected old external-controller stripped")
 	}
 }
