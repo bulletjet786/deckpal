@@ -364,30 +364,46 @@
     .feat-card {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 20px;
+      border-radius: 18px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      transition: border-color 0.2s ease, transform 0.2s ease;
     }
 
-    .feat-icon {
-      width: 38px;
-      height: 38px;
-      border-radius: 11px;
-      background: rgba(56, 189, 248, 0.14);
-      color: #7dd3fc;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 18px;
-      margin-bottom: 12px;
+    .feat-card:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-2px);
+    }
+
+    .feat-shot {
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      background: #090d16;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+    }
+
+    .feat-shot img {
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      object-fit: cover;
+      object-position: top;
+    }
+
+    .feat-body {
+      padding: 0 4px 2px;
     }
 
     .feat-card h3 {
-      font-size: 15px;
+      font-size: 17px;
       margin-bottom: 6px;
     }
 
     .feat-card p {
-      font-size: 13px;
+      font-size: 13.5px;
       color: var(--muted);
     }
 
@@ -528,16 +544,24 @@
       <p class="section-sub">全部界面严格按 Steam Deck 1280×800 与原生手柄操作重新设计。</p>
 
       <div class="grid-2">
-        <div class="feat-card">
-          <div class="feat-icon" aria-hidden="true">📁</div>
-          <h3>掌机原生文件管理</h3>
-          <p>D-pad / 左摇杆顺畅浏览 SSD 与外置 SD 卡，支持复制、跨盘移动、解压 <code>.zip/.tar.gz/.7z</code>、固定常用文件夹，并可直接将 <code>.exe</code> 一键添加为非 Steam 游戏。</p>
-        </div>
-        <div class="feat-card">
-          <div class="feat-icon" aria-hidden="true">📡</div>
-          <h3>局域网拖拽传文件</h3>
-          <p>按 <code>Start</code> 键即刻开启局域网接收服务，电脑或手机浏览器打开屏幕 IP 即可拖拽上传，直存 <code>~/Downloads</code>。</p>
-        </div>
+        <article class="feat-card">
+          <div class="feat-shot">
+            <img src="/assets/screenshots/files.png" alt="Deck 搭子 掌机原生文件管理真机界面" loading="lazy" width="1618" height="1010" />
+          </div>
+          <div class="feat-body">
+            <h3>掌机原生文件管理</h3>
+            <p>D-pad / 左摇杆顺畅浏览 SSD 与外置 SD 卡，支持复制、跨盘移动、解压 <code>.zip/.tar.gz/.7z</code>、固定常用文件夹，并可直接将 <code>.exe</code> 一键添加为非 Steam 游戏。</p>
+          </div>
+        </article>
+        <article class="feat-card">
+          <div class="feat-shot">
+            <img src="/assets/screenshots/lan_upload.png" alt="Deck 搭子 局域网拖拽传文件真机界面" loading="lazy" width="1618" height="906" />
+          </div>
+          <div class="feat-body">
+            <h3>局域网拖拽传文件</h3>
+            <p>按 <code>Start</code> 键即刻开启局域网接收服务，电脑或手机浏览器扫码或打开屏幕 IP 即可拖拽上传，直存 <code>~/Downloads</code>。</p>
+          </div>
+        </article>
       </div>
     </section>
 
