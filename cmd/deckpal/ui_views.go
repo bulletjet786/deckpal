@@ -883,7 +883,11 @@ func (app *AppState) viewSettings(c *ui.Context) {
 
 					// Row 2: 检查更新（基于 mygo.Updater：Ed25519 验签 + 原子替换 + 热重启）
 					upTitle := "检查更新"
-					upSub := fmt.Sprintf("当前版本 %s · 支持 Ed25519 签名校验与应用内一键热更新", AppVersion)
+					channelLabel := "正式版通道"
+					if app.betaChannel {
+						channelLabel = "测试版通道 (Beta)"
+					}
+					upSub := fmt.Sprintf("当前版本 %s · %s · 支持应用内一键更新", AppVersion, channelLabel)
 					upPill := "检查"
 					upBg := ui.RGBA(255, 255, 255, 0.08)
 					upFg := ui.Hex("#E2E8F0")
@@ -902,7 +906,7 @@ func (app *AppState) viewSettings(c *ui.Context) {
 						if app.updateProgress != "" {
 							upSub = app.updateProgress
 						} else {
-							upSub = "正在下载并校验 Ed25519 签名..."
+							upSub = "正在下载并校验安装包..."
 						}
 						upPill = "更新中..."
 						upBg = ui.RGBA(56, 189, 248, 0.16)
@@ -972,6 +976,14 @@ func (app *AppState) viewSettings(c *ui.Context) {
 							app.settingsFocus = 4
 							app.confirmUninstall = false
 							app.triggerSettingsToggleClashTab()
+						}
+
+						if renderListRow(c, "接收测试版更新（Beta）", "从测试通道获取抢先体验版本，关闭后切回正式版通道", app.settingsFocus == 5, func() {
+							renderToggleSwitch(c, app.betaChannel)
+						}) {
+							app.settingsFocus = 5
+							app.confirmUninstall = false
+							app.triggerSettingsToggleBetaChannel()
 						}
 					})
 			}

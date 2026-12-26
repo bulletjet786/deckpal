@@ -19,10 +19,15 @@ description: >-
 
 ## 步骤 1：发版前检查
 
-1. 确认目标语义化版本号 `X.Y.Z`（不带前缀 `v`，如 `0.1.1`）以及可选的更新说明（`RELEASE_NOTES`）。
-2. 检查当前线上已发布版本，确保 `X.Y.Z` 严格高于线上版本：
+1. 确认目标通道 `CHANNEL`（`stable` 正式版 或 `beta` 测试版）、语义化版本号 `X.Y.Z`（不带前缀 `v`，正式版如 `0.1.1`，测试版如 `0.1.1-beta.1`）以及更新说明（`RELEASE_NOTES`）。
+   - `stable` → R2 前缀 `releases/`，清单 `releases/update-linux-amd64.json`（影响官网安装器与所有普通用户）。
+   - `beta` → R2 前缀 `releases/beta/`，清单 `releases/beta/update-linux-amd64.json`（仅影响在开发者选项中开启「接收测试版更新」的设备）。
+2. 检查目标通道当前线上版本，确保 `X.Y.Z` 严格高于该通道线上版本：
    ```bash
+   # stable:
    curl -sS https://deckpal.gamedev.tools/releases/update-linux-amd64.json
+   # beta:
+   curl -sS https://deckpal.gamedev.tools/releases/beta/update-linux-amd64.json
    ```
 3. 构建前校验代码健康度：
    ```bash
@@ -35,19 +40,19 @@ description: >-
 
 ## 步骤 2：构建、签名与打包
 
-执行统一构建脚本：
+执行统一构建脚本（`CHANNEL` 默认 `stable`，发测试版传 `CHANNEL=beta`）：
 
 ```bash
-VERSION="X.Y.Z" RELEASE_NOTES="本次更新说明" ./scripts/build-linux.sh
+CHANNEL="stable" VERSION="X.Y.Z" RELEASE_NOTES="本次更新说明" ./scripts/build-linux.sh
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go vet -tags embed_rootctl ./...
 ```
 
-该步骤会生成：
-- `deckpal-linux`：Linux `amd64` 成品二进制，已内嵌带签名的 `deckpal-rootctl`（`-tags embed_rootctl`）并注入 `mygo.Updater` 所需 ldflags（`packageVersion`、`packageUpdateFeed`、`packageUpdateKey`）。
-- `dist/releases/vX.Y.Z/deckpal-linux-amd64.tar.gz`：`mygo.Updater` 更新包（内含 `0755` 权限的 `deckpal`）。
-- `dist/releases/update-linux-amd64.json`：Ed25519 签名更新清单（对 `.tar.gz` 的 SHA-256 摘要做 Ed25519 签名并 Base64 编码）。
+该步骤会生成（设 `OUT_DIR=dist/releases` 对应 `stable`，`OUT_DIR=dist/releases/beta` 对应 `beta`）：
+- `deckpal-linux`：Linux `amd64` 成品二进制，已内嵌带签名的 `deckpal-rootctl`（`-tags embed_rootctl`）并注入 `mygo.production=1` 与 `mygo.Updater` 所需 ldflags（`packageVersion`、`packageUpdateFeed`、`packageUpdateKey`）。
+- `${OUT_DIR}/vX.Y.Z/deckpal-linux-amd64.tar.gz`：`mygo.Updater` 更新包（内含 `0755` 权限的 `deckpal`）。
+- `${OUT_DIR}/update-linux-amd64.json`：Ed25519 签名更新清单（对 `.tar.gz` 的 SHA-256 摘要做 Ed25519 签名并 Base64 编码）。
 
-检查 `dist/releases/update-linux-amd64.json`，确认 `version`、`url`、`size` 和 `signature` 均已正确填充。
+检查 `${OUT_DIR}/update-linux-amd64.json`，确认 `version`、`url`、`size` 和 `signature` 均已正确填充。
 
 *(可选推荐：若 Steam Deck 在线，可先运行 `./scripts/e2e-install.sh --local-bin ./deckpal-linux` 在沙箱环境验证「安装 → 卸载 → 重装」全链路后再上传。)*
 
@@ -68,15 +73,15 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go vet -tags embed_rootctl ./...
 使用 `curl -fS -X PUT --upload-file ...` 上传至：
 `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/r2/buckets/deckpal/objects/<KEY>`
 
-**必须严格按以下顺序上传**（一键安装器 `install.sh` 与应用内 `mygo.Updater` 均通过 `update-linux-amd64.json` 拉取同一个 `.tar.gz`，无需重复上传未压缩二进制）：
+**必须严格按以下顺序上传**（设 `R2_PREFIX=releases` 对应 `stable`，`R2_PREFIX=releases/beta` 对应 `beta`；一键安装器 `install.sh` 与应用内 `mygo.Updater` 均通过 `update-linux-amd64.json` 拉取同一个 `.tar.gz`）：
 
 1. **带版本号的压缩安装包**（不可变长缓存）：
-   - Key：`releases/vX.Y.Z/deckpal-linux-amd64.tar.gz`
-   - 文件：`dist/releases/vX.Y.Z/deckpal-linux-amd64.tar.gz`
+   - Key：`${R2_PREFIX}/vX.Y.Z/deckpal-linux-amd64.tar.gz`
+   - 文件：`${OUT_DIR}/vX.Y.Z/deckpal-linux-amd64.tar.gz`
    - 请求头：`Content-Type: application/gzip`、`Cache-Control: public, max-age=31536000, immutable`
 2. **OTA / 安装器统一更新清单（必须最后上传）**：
-   - Key：`releases/update-linux-amd64.json`
-   - 文件：`dist/releases/update-linux-amd64.json`
+   - Key：`${R2_PREFIX}/update-linux-amd64.json`
+   - 文件：`${OUT_DIR}/update-linux-amd64.json`
    - 请求头：`Content-Type: application/json; charset=utf-8`、`Cache-Control: public, max-age=60`
 
 *(如果本次同时修改了 `scripts/install.sh`、`scripts/DeckPalInstaller.desktop` 或 `web/index.html`，同步上传到 `releases/latest/install.sh`、`releases/latest/DeckPalInstaller.desktop` 与/或 `index.html`，缓存头使用 `Cache-Control: public, max-age=0, must-revalidate`。)*

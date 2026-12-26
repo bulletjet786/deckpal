@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"time"
 
@@ -22,6 +24,32 @@ import (
 
 // AppVersion is overridden at build time via -ldflags "-X main.AppVersion=vX.Y.Z".
 var AppVersion = "v0.1.0"
+
+const betaUpdateFeedURL = "https://deckpal.gamedev.tools/releases/beta/update-linux-amd64.json"
+
+type urlUpdateSource struct {
+	manifestURL string
+}
+
+func (s urlUpdateSource) Manifest(ctx context.Context, _ bool) (io.ReadCloser, error) {
+	return s.Open(ctx, s.manifestURL)
+}
+
+func (s urlUpdateSource) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return resp.Body, nil
+}
 
 type Tab int
 
@@ -63,10 +91,11 @@ type AppState struct {
 	clashVersion      string
 	subURL            string
 	clashFocus        int // 0=打开控制面板, 1=启停加速, 2=开机自启, 3=手机扫码导入
-	settingsFocus     int // 0=添加到 Steam, 1=Root 权限, 2=检查更新, 3=版本号, 4=开发者选项(或卸载), 5=卸载 Deck 搭子
+	settingsFocus     int // 0=添加到 Steam, 1=Root 权限, 2=检查更新, 3=版本号, 4=显示网络加速(或卸载), 5=接收测试版更新, 6=卸载 Deck 搭子
 	confirmUninstall  bool
 	devMode           bool
 	showClashTab      bool
+	betaChannel       bool
 	versionTapCount   int
 
 	// Auto-update (mygo.Updater)
@@ -118,9 +147,11 @@ func newAppState() *AppState {
 		sites:           sites.DefaultSites(),
 	}
 
-	// 从 mygo/plugins/preferences 加载持久化设置（默认关闭开发者选项与网络加速界面）
+	// 从 mygo/plugins/preferences 加载持久化设置（默认关闭开发者选项、网络加速界面与测试版通道）
 	preferences.Get("developer_mode", &app.devMode)
 	preferences.Get("show_clash_tab", &app.showClashTab)
+	preferences.Get("beta_channel", &app.betaChannel)
+	app.applyUpdateChannel()
 
 	// 静默完成免密自举初始化：同步 SUID Root 执行器（已授权旧版会自动验签自升级）、写入桌面快捷方式；仅开启网络加速时按需解压内核/WebUI
 	bootstrapLocalFiles()
@@ -663,9 +694,25 @@ func (app *AppState) triggerSettingsUpdate() {
 	}()
 }
 
+func (app *AppState) applyUpdateChannel() {
+	if app.betaChannel {
+		mygo.Updater.SetSource(urlUpdateSource{manifestURL: betaUpdateFeedURL})
+	} else {
+		mygo.Updater.SetSource(nil)
+	}
+}
+
+func (app *AppState) triggerSettingsToggleBetaChannel() {
+	app.betaChannel = !app.betaChannel
+	_ = preferences.Set("beta_channel", app.betaChannel)
+	app.applyUpdateChannel()
+	app.pendingUpdate = nil
+	mygo.Haptics.Selection()
+}
+
 func (app *AppState) uninstallFocusIdx() int {
 	if app.devMode {
-		return 5
+		return 6
 	}
 	return 4
 }
@@ -881,6 +928,10 @@ func (app *AppState) startGamepadPoller() {
 									app.triggerSettingsUninstall()
 								}
 							case 5:
+								if app.devMode {
+									app.triggerSettingsToggleBetaChannel()
+								}
+							case 6:
 								if app.devMode {
 									app.triggerSettingsUninstall()
 								}
