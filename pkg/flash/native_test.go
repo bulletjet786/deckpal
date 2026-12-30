@@ -1,10 +1,34 @@
 package flash
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
+
+func TestEmbeddedROMsAndCustomDiscovery(t *testing.T) {
+	if err := ValidateSWFHeader(Yanlong1SWF); err != nil {
+		t.Fatalf("embedded yanlong1.swf invalid: %v", err)
+	}
+	if err := ValidateSWFHeader(GoldMinerSWF); err != nil {
+		t.Fatalf("embedded goldminer.swf invalid: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tmpDir, "demo_test.swf"), []byte("FWS\x09\x08\x00\x00\x00"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "readme.txt"), []byte("ignore"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	games := ListGames(tmpDir)
+	if len(games) != 3 || games[0].ID != "yanlong1" || games[1].ID != "goldminer" || games[2].ID != "demo_test" {
+		t.Fatalf("unexpected games list: %+v", games)
+	}
+}
 
 func TestBuildNativeRuffleArgs(t *testing.T) {
 	games := DefaultGames()
@@ -12,7 +36,7 @@ func TestBuildNativeRuffleArgs(t *testing.T) {
 		t.Fatalf("expected at least 2 default games (yanlong1, goldminer), got %d", len(games))
 	}
 
-	args := BuildNativeRuffleArgs(games[0], "/home/deck/.local/share/deckpal/flash/builtin/yanlong1.swf", "/home/deck", true)
+	args := BuildNativeRuffleArgs(games[0], "/home/deck/.local/share/deckpal/flash/builtin/yanlong1.swf", "/home/deck")
 	joined := strings.Join(args, " ")
 
 	expectedTokens := []string{
@@ -22,15 +46,6 @@ func TestBuildNativeRuffleArgs(t *testing.T) {
 		"--open-url-mode deny",
 		"--save-directory /home/deck/.local/share/deckpal/flash/saves",
 		"--spoof-url http://deckpal.local/yanlong1.swf",
-		"-B d-pad-up=w",
-		"-B d-pad-down=s",
-		"-B d-pad-left=a",
-		"-B d-pad-right=d",
-		"-B west=j",
-		"-B south=k",
-		"-B east=l",
-		"-B north=i",
-		"-B start=return",
 		"-- /home/deck/.local/share/deckpal/flash/builtin/yanlong1.swf",
 	}
 	for _, tok := range expectedTokens {
@@ -38,17 +53,12 @@ func TestBuildNativeRuffleArgs(t *testing.T) {
 			t.Errorf("expected native ruffle args to contain %q, got: %s", tok, joined)
 		}
 	}
-
-	noGamepadArgs := strings.Join(BuildNativeRuffleArgs(games[0], "/home/deck/yanlong1.swf", "/home/deck", false), " ")
-	if strings.Contains(noGamepadArgs, " -B ") {
-		t.Errorf("expected no -B flags when uinput handles gamepad, got: %s", noGamepadArgs)
-	}
-	if !strings.Contains(noGamepadArgs, "--spoof-url http://deckpal.local/yanlong1.swf") {
-		t.Errorf("missing --spoof-url when uinput active: %s", noGamepadArgs)
+	if slices.Contains(args, "-B") {
+		t.Errorf("expected no -B flags in native ruffle args, got: %s", joined)
 	}
 
-	gmArgs := strings.Join(BuildNativeRuffleArgs(games[1], "/home/deck/goldminer.swf", "/home/deck", true), " ")
-	for _, tok := range []string{"--spoof-url http://deckpal.local/goldminer.swf", "-B south=down", "-B d-pad-down=down", "-B west=up", "-B east=up", "-- /home/deck/goldminer.swf"} {
+	gmArgs := strings.Join(BuildNativeRuffleArgs(games[1], "/home/deck/goldminer.swf", "/home/deck"), " ")
+	for _, tok := range []string{"--spoof-url http://deckpal.local/goldminer.swf", "-- /home/deck/goldminer.swf"} {
 		if !strings.Contains(gmArgs, tok) {
 			t.Errorf("expected goldminer args to contain %q, got: %s", tok, gmArgs)
 		}
@@ -83,32 +93,14 @@ func TestMaterializeBuiltinROM(t *testing.T) {
 	}
 }
 
-func TestRuffleKeyAndButtonMappings(t *testing.T) {
-	if k, ok := ruffleKeyName(" "); !ok || k != "space" {
-		t.Fatalf("expected space mapping, got %q (%v)", k, ok)
-	}
-	if k, ok := ruffleKeyName("ArrowUp"); !ok || k != "up" {
-		t.Fatalf("expected up mapping, got %q (%v)", k, ok)
-	}
-	if k, ok := ruffleKeyName("5"); !ok || k != "key5" {
-		t.Fatalf("expected key5 mapping, got %q (%v)", k, ok)
-	}
-	if b, ok := ruffleButtonName("east"); ok || b != "" {
-		t.Fatalf("expected unknown raw name 'east' rejected, got %q", b)
-	}
-	validButtons := []string{"dpad_up", "dpad_down", "dpad_left", "dpad_right", "a", "b", "x", "y", "l1", "r1", "l2", "r2", "start", "select"}
-	for _, vb := range validButtons {
-		if _, ok := ruffleButtonName(vb); !ok {
-			t.Errorf("expected valid button mapping for %q", vb)
-		}
-	}
-	if !slices.Contains(BuildNativeRuffleArgs(DefaultGames()[0], "a.swf", "/tmp", true), "--fullscreen") {
-		t.Fatal("missing --fullscreen flag")
-	}
+func TestLinuxKeyMappings(t *testing.T) {
 	if code, ok := linuxKeyCode("ArrowDown"); !ok || code != 108 {
 		t.Fatalf("expected ArrowDown=108, got %d (%v)", code, ok)
 	}
 	if code, ok := linuxKeyCode("j"); !ok || code != 36 {
 		t.Fatalf("expected j=36, got %d (%v)", code, ok)
+	}
+	if code, ok := linuxKeyCode(" "); !ok || code != 57 {
+		t.Fatalf("expected Space=57, got %d (%v)", code, ok)
 	}
 }

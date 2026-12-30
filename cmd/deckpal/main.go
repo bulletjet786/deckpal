@@ -7,9 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"deckpal/pkg/clash"
@@ -139,10 +137,9 @@ type AppState struct {
 	sites     []sites.Site
 	siteFocus int
 
-	// Embedded Flash / Ruffle Module (Native Linux Vulkan on SteamOS, WASM fallback on macOS)
+	// Embedded Flash / Ruffle Module (Native Linux Vulkan + uinput on SteamOS)
 	flashGames     []flash.Game
 	flashFocus     int
-	flashServer    *flash.Server
 	flashSession   *flash.NativeSession
 	flashLaunching bool
 	flashRomsDir   string
@@ -348,28 +345,7 @@ func (app *AppState) refreshFlashGames() {
 	if app.flashFocus >= len(app.flashGames) {
 		app.flashFocus = 0
 	}
-	app.statusMsg = fmt.Sprintf("已加载 %d 款 Flash 游戏（含内置 Ruffle WASM）", len(app.flashGames))
-}
-
-func (app *AppState) ensureFlashServer() error {
-	if app.flashServer != nil {
-		return nil
-	}
-	srv, err := flash.StartServer(flash.ServerOptions{
-		RomsDir: app.flashRomsDir,
-	})
-	if err != nil {
-		return err
-	}
-	app.flashServer = srv
-	return nil
-}
-
-func (app *AppState) closeFlashServer() {
-	if app.flashServer != nil {
-		app.flashServer.Close()
-		app.flashServer = nil
-	}
+	app.statusMsg = fmt.Sprintf("已加载 %d 款 Flash 游戏（内置 Ruffle 原生内核）", len(app.flashGames))
 }
 
 func (app *AppState) stopFlashNative() {
@@ -384,58 +360,44 @@ func (app *AppState) launchFlashGame(idx int) {
 	}
 	game := app.flashGames[idx]
 
-	// On Linux / SteamOS, launch the embedded native Ruffle runtime directly inside DeckPal's
-	// Gamescope process tree so Steam Input keeps the gamepad active and B never closes the game.
-	if flash.HasEmbeddedNativeRuffle {
-		if app.flashLaunching || app.flashSession != nil {
-			app.statusMsg = fmt.Sprintf("《%s》正在运行中，同时按 Select + Start 可退出返回", game.Name)
-			return
-		}
-		app.flashLaunching = true
-		app.statusMsg = fmt.Sprintf("正在启动《%s》（内置 Ruffle 原生全屏引擎）...", game.Name)
-		mygo.Haptics.Selection()
+	if !flash.HasEmbeddedNativeRuffle {
+		app.statusMsg = "当前构建未包含 Linux 原生 Ruffle 内核，请在 Steam Deck (SteamOS) 上运行"
+		return
+	}
+	if app.flashLaunching || app.flashSession != nil {
+		app.statusMsg = fmt.Sprintf("《%s》正在运行中，同时按 Select + Start 可退出返回", game.Name)
+		return
+	}
+	app.flashLaunching = true
+	app.statusMsg = fmt.Sprintf("正在启动《%s》（内置 Ruffle 原生全屏引擎）...", game.Name)
+	mygo.Haptics.Selection()
 
-		go func() {
-			sess, err := flash.LaunchNative(game, func(exitErr error) {
-				if app.win != nil {
-					app.win.Update(func() {
-						app.flashSession = nil
-						app.flashLaunching = false
-						if exitErr != nil {
-							log.Printf("[flash] native ruffle exited: %v", exitErr)
-						}
-						app.statusMsg = fmt.Sprintf("已退出《%s》，欢迎回到 Deck 搭子", game.Name)
-					})
-				}
-			})
+	go func() {
+		sess, err := flash.LaunchNative(game, func(exitErr error) {
 			if app.win != nil {
 				app.win.Update(func() {
+					app.flashSession = nil
 					app.flashLaunching = false
-					if err != nil {
-						app.statusMsg = fmt.Sprintf("启动《%s》失败: %v", game.Name, err)
-						return
+					if exitErr != nil {
+						log.Printf("[flash] native ruffle exited: %v", exitErr)
 					}
-					app.flashSession = sess
-					app.statusMsg = fmt.Sprintf("《%s》运行中 · 同时按 Select + Start 退出返回", game.Name)
-					mygo.Haptics.Success()
+					app.statusMsg = fmt.Sprintf("已退出《%s》，欢迎回到 Deck 搭子", game.Name)
 				})
 			}
-		}()
-		return
-	}
-
-	// Non-Linux fallback (macOS dev): embedded Ruffle WASM local server + system browser.
-	if err := app.ensureFlashServer(); err != nil {
-		app.statusMsg = fmt.Sprintf("启动内置 Ruffle 服务失败: %v", err)
-		return
-	}
-	targetURL := app.flashServer.GameURL(game.ID)
-	if err := flash.OpenInBrowser(targetURL); err != nil {
-		app.statusMsg = fmt.Sprintf("打开《%s》失败: %v", game.Name, err)
-	} else {
-		app.statusMsg = fmt.Sprintf("已在浏览器启动《%s》(%s)", game.Name, app.flashServer.URL)
-		mygo.Haptics.Success()
-	}
+		})
+		if app.win != nil {
+			app.win.Update(func() {
+				app.flashLaunching = false
+				if err != nil {
+					app.statusMsg = fmt.Sprintf("启动《%s》失败: %v", game.Name, err)
+					return
+				}
+				app.flashSession = sess
+				app.statusMsg = fmt.Sprintf("《%s》运行中 · 同时按 Select + Start 退出返回", game.Name)
+				mygo.Haptics.Success()
+			})
+		}
+	}()
 }
 
 func (app *AppState) forwardGamepadToNative(sess *flash.NativeSession, s, last gamepad.State, stickDir, lastStickDir int) {
@@ -497,40 +459,6 @@ func (app *AppState) forwardGamepadToNative(sess *flash.NativeSession, s, last g
 	// L2 or R3 (Right Stick click) -> Left Mouse Button click
 	clickNow := s.Pressed(gamepad.LeftTrigger) || s.Pressed(gamepad.RightStickButton)
 	v.SetMouseLeft(clickNow)
-}
-
-func (app *AppState) forwardGamepadToFlash(s, last gamepad.State, stickDir, lastStickDir int) bool {
-	srv := app.flashServer
-	if srv == nil || srv.Hub.ClientCount() == 0 {
-		return false
-	}
-	publishEdge := func(btn string, now, prev bool) {
-		if now != prev {
-			log.Printf("[flash-pad] evdev button=%s pressed=%v", btn, now)
-			srv.Hub.Publish(flash.GamepadEvent{
-				Type:    "button",
-				Button:  btn,
-				Pressed: now,
-				Source:  "evdev",
-			})
-		}
-	}
-
-	publishEdge("dpad_left", s.Pressed(gamepad.Left) || stickDir == 1, last.Pressed(gamepad.Left) || lastStickDir == 1)
-	publishEdge("dpad_right", s.Pressed(gamepad.Right) || stickDir == 2, last.Pressed(gamepad.Right) || lastStickDir == 2)
-	publishEdge("dpad_up", s.Pressed(gamepad.Up) || stickDir == 3, last.Pressed(gamepad.Up) || lastStickDir == 3)
-	publishEdge("dpad_down", s.Pressed(gamepad.Down) || stickDir == 4, last.Pressed(gamepad.Down) || lastStickDir == 4)
-	publishEdge("a", s.Pressed(gamepad.South), last.Pressed(gamepad.South))
-	publishEdge("b", s.Pressed(gamepad.East), last.Pressed(gamepad.East))
-	publishEdge("x", s.Pressed(gamepad.West), last.Pressed(gamepad.West))
-	publishEdge("y", s.Pressed(gamepad.North), last.Pressed(gamepad.North))
-	publishEdge("l1", s.Pressed(gamepad.LeftShoulder), last.Pressed(gamepad.LeftShoulder))
-	publishEdge("r1", s.Pressed(gamepad.RightShoulder), last.Pressed(gamepad.RightShoulder))
-	publishEdge("l2", s.Pressed(gamepad.LeftTrigger), last.Pressed(gamepad.LeftTrigger))
-	publishEdge("r2", s.Pressed(gamepad.RightTrigger), last.Pressed(gamepad.RightTrigger))
-	publishEdge("start", s.Pressed(gamepad.Start), last.Pressed(gamepad.Start))
-	publishEdge("select", s.Pressed(gamepad.Back), last.Pressed(gamepad.Back))
-	return true
 }
 
 func (app *AppState) refreshClashStatus() {
@@ -981,11 +909,6 @@ func (app *AppState) startGamepadPoller() {
 				lastState = s
 				continue
 			}
-			if app.forwardGamepadToFlash(s, lastState, stickDir, lastStickDir) {
-				lastStickDir = stickDir
-				lastState = s
-				continue
-			}
 			lastStickDir = stickDir
 
 			// 长按上下方向键或左摇杆自动连发（首次延迟 320ms，随后每 70ms 触发一次）
@@ -1421,53 +1344,10 @@ func newRootCmd() *cobra.Command {
 				return nil
 			},
 		},
-		newFlashServeCmd(),
 		newFlashPlayCmd(),
 	)
 
 	return rootCmd
-}
-
-func newFlashServeCmd() *cobra.Command {
-	var listenAddr string
-	var romsDir string
-	var openBrowser bool
-	var gameID string
-
-	cmd := &cobra.Command{
-		Use:   "flash-serve",
-		Short: "Start the embedded Ruffle WASM Flash server (headless / integration testing)",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			srv, err := flash.StartServer(flash.ServerOptions{
-				ListenAddr: listenAddr,
-				RomsDir:    romsDir,
-			})
-			if err != nil {
-				return err
-			}
-			defer srv.Close()
-
-			targetURL := srv.GameURL(gameID)
-			fmt.Printf("READY %s\n", targetURL)
-			if openBrowser {
-				if err := flash.OpenInBrowser(targetURL); err != nil {
-					log.Printf("[flash] 打开浏览器失败: %v", err)
-				}
-			}
-
-			sigCh := make(chan os.Signal, 1)
-			signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-			<-sigCh
-			return nil
-		},
-	}
-
-	cmd.Flags().StringVar(&listenAddr, "addr", "127.0.0.1:17892", "Local listen address (use 127.0.0.1:0 for ephemeral port)")
-	cmd.Flags().StringVar(&romsDir, "roms-dir", "", "Optional directory for additional .swf ROMs")
-	cmd.Flags().BoolVar(&openBrowser, "open", false, "Open the player URL in Steam / system browser")
-	cmd.Flags().StringVar(&gameID, "game", "yanlong1", "Initial Flash game ID")
-	return cmd
 }
 
 func newFlashPlayCmd() *cobra.Command {
@@ -1527,7 +1407,6 @@ func runGUI() error {
 	defer app.closeQRPush()
 	defer app.fmCloseReceive()
 	defer app.stopFlashNative()
-	defer app.closeFlashServer()
 	log.Printf("[DeckPal] Loaded %d installed Steam games\n", app.gamesCount)
 
 	mygo.App.WhenReady(func() {

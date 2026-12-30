@@ -1584,9 +1584,6 @@ func (app *AppState) viewFlash(c *ui.Context) {
 						} else if app.flashLaunching {
 							dot = ui.Hex("#F59E0B")
 							statusText = "正在启动游戏..."
-						} else if app.flashServer != nil {
-							dot = ui.Hex("#34D399")
-							statusText = fmt.Sprintf("WASM 服务运行中 · %s", app.flashServer.URL)
 						}
 						ui.Box(c).Size(10, 10).Radius(5).Background(dot)
 						ui.Text(c, "Flash 游乐场").FontSize(20).Bold().TextColor(ui.Hex("#F8FAFC"))

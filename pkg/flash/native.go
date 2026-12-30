@@ -147,8 +147,7 @@ func MaterializeROM(game Game) (string, error) {
 // BuildNativeRuffleArgs constructs the fullscreen CLI argument list for native Ruffle.
 // Always sets --spoof-url http://deckpal.local/<id>.swf so ActionScript SharedObject.getLocal()
 // never trips over file:///home/deck/.local/... hidden path segments (fixes Yanlong green screen).
-// When includeGamepadFlags is false (uinput virtual input active), -B flags are omitted to prevent double input.
-func BuildNativeRuffleArgs(game Game, swfPath, homeDir string, includeGamepadFlags bool) []string {
+func BuildNativeRuffleArgs(game Game, swfPath, homeDir string) []string {
 	savesDir := filepath.Join(homeDir, ".local", "share", "deckpal", "flash", "saves")
 	configDir := filepath.Join(homeDir, ".config", "deckpal", "ruffle")
 	cacheDir := filepath.Join(homeDir, ".cache", "deckpal", "ruffle")
@@ -157,7 +156,7 @@ func BuildNativeRuffleArgs(game Game, swfPath, homeDir string, includeGamepadFla
 		spoofID = "game"
 	}
 
-	args := []string{
+	return []string{
 		"--fullscreen",
 		"--no-gui",
 		"--letterbox", "on",
@@ -168,89 +167,8 @@ func BuildNativeRuffleArgs(game Game, swfPath, homeDir string, includeGamepadFla
 		"--config", configDir,
 		"--cache-directory", cacheDir,
 		"--spoof-url", fmt.Sprintf("http://deckpal.local/%s.swf", spoofID),
+		"--", swfPath,
 	}
-
-	if includeGamepadFlags {
-		seenBtn := make(map[string]bool)
-		for _, b := range game.Keymap {
-			rBtn, ok := ruffleButtonName(b.Gamepad)
-			if !ok || seenBtn[rBtn] {
-				continue
-			}
-			rKey, ok := ruffleKeyName(b.Key)
-			if !ok {
-				continue
-			}
-			seenBtn[rBtn] = true
-			args = append(args, "-B", fmt.Sprintf("%s=%s", rBtn, rKey))
-		}
-	}
-
-	args = append(args, "--", swfPath)
-	return args
-}
-
-func ruffleButtonName(pad string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(pad)) {
-	case "dpad_up":
-		return "d-pad-up", true
-	case "dpad_down":
-		return "d-pad-down", true
-	case "dpad_left":
-		return "d-pad-left", true
-	case "dpad_right":
-		return "d-pad-right", true
-	case "a":
-		return "south", true
-	case "b":
-		return "east", true
-	case "x":
-		return "west", true
-	case "y":
-		return "north", true
-	case "l1":
-		return "left-trigger", true
-	case "l2":
-		return "left-trigger2", true
-	case "r1":
-		return "right-trigger", true
-	case "r2":
-		return "right-trigger2", true
-	case "start":
-		return "start", true
-	case "select":
-		return "select", true
-	default:
-		return "", false
-	}
-}
-
-func ruffleKeyName(key string) (string, bool) {
-	k := strings.ToLower(strings.TrimSpace(key))
-	if k == "" && key == " " {
-		return "space", true
-	}
-	switch k {
-	case "enter", "return":
-		return "return", true
-	case "space", " ":
-		return "space", true
-	case "arrowup", "up":
-		return "up", true
-	case "arrowdown", "down":
-		return "down", true
-	case "arrowleft", "left":
-		return "left", true
-	case "arrowright", "right":
-		return "right", true
-	}
-	if len(k) == 1 && k[0] >= 'a' && k[0] <= 'z' {
-		return k, true
-	}
-	if len(k) == 1 && k[0] >= '0' && k[0] <= '9' {
-		return "key" + k, true
-	}
-	return "", false
 }
 
 // LaunchNative extracts the embedded native Ruffle runtime and ROM if needed, then spawns
@@ -279,9 +197,8 @@ func LaunchNative(game Game, onExit func(error)) (*NativeSession, error) {
 	}
 
 	vinput, vinputErr := OpenVirtualInput(game)
-	useRuffleGamepadFlags := vinputErr != nil
 
-	args := BuildNativeRuffleArgs(game, swfPath, home, useRuffleGamepadFlags)
+	args := BuildNativeRuffleArgs(game, swfPath, home)
 	cmd := exec.Command(binPath, args...)
 	cmd.Dir = filepath.Dir(swfPath)
 
@@ -289,7 +206,7 @@ func LaunchNative(game Game, onExit func(error)) (*NativeSession, error) {
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 	if err == nil {
 		if vinputErr != nil {
-			_, _ = fmt.Fprintf(logFile, "[deckpal] uinput unavailable (%v), falling back to Ruffle -B flags\n", vinputErr)
+			_, _ = fmt.Fprintf(logFile, "[deckpal] uinput unavailable (%v)\n", vinputErr)
 		} else {
 			_, _ = fmt.Fprintf(logFile, "[deckpal] uinput virtual keyboard+mouse active (Right Stick=Mouse, L2/R3=LeftClick)\n")
 		}

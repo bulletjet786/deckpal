@@ -8,27 +8,24 @@ import (
 	"strings"
 )
 
-// KeyBinding maps a Steam Deck / W3C standard gamepad control to a Flash keyboard key.
+// KeyBinding maps a Steam Deck gamepad control to a Flash keyboard key (dispatched via uinput).
 type KeyBinding struct {
-	Gamepad string `json:"gamepad"` // e.g. dpad_up, dpad_down, dpad_left, dpad_right, a, b, x, y, l1, r1, l2, r2, start
-	Key     string `json:"key"`     // KeyboardEvent.key
-	Code    string `json:"code"`    // KeyboardEvent.code
-	KeyCode int    `json:"keyCode"` // Legacy keyCode for ActionScript Key.isDown
-	Label   string `json:"label"`   // Human-readable action label in Chinese
+	Gamepad string // e.g. dpad_up, dpad_down, dpad_left, dpad_right, a, b, x, y, l1, r1, r2, start
+	Key     string // key name mapped by linuxKeyCode
+	Label   string // Human-readable action label in Chinese
 }
 
-// Game represents a playable Flash ROM hosted by the embedded Ruffle server.
+// Game represents a playable Flash ROM launched via the embedded native Ruffle runtime.
 type Game struct {
-	ID             string       `json:"id"`
-	Name           string       `json:"name"`
-	Badge          string       `json:"badge"`
-	Subtitle       string       `json:"subtitle"`
-	AccentColor    string       `json:"accentColor"`
-	SWFURL         string       `json:"swfUrl"`
-	Builtin        bool         `json:"builtin"`
-	FilePath       string       `json:"-"`
-	ControlSummary string       `json:"controlSummary"`
-	Keymap         []KeyBinding `json:"keymap"`
+	ID             string
+	Name           string
+	Badge          string
+	Subtitle       string
+	AccentColor    string
+	Builtin        bool
+	FilePath       string
+	ControlSummary string
+	Keymap         []KeyBinding
 }
 
 // DefaultRomsDir returns the local directory where users can drop custom .swf files.
@@ -44,33 +41,33 @@ func DefaultRomsDir() string {
 // WASD move, J attack, K jump, L sub-attack, I skill panel.
 func Yanlong1Keymap() []KeyBinding {
 	return []KeyBinding{
-		{Gamepad: "dpad_up", Key: "w", Code: "KeyW", KeyCode: 87, Label: "上"},
-		{Gamepad: "dpad_down", Key: "s", Code: "KeyS", KeyCode: 83, Label: "下"},
-		{Gamepad: "dpad_left", Key: "a", Code: "KeyA", KeyCode: 65, Label: "左"},
-		{Gamepad: "dpad_right", Key: "d", Code: "KeyD", KeyCode: 68, Label: "右"},
-		{Gamepad: "x", Key: "j", Code: "KeyJ", KeyCode: 74, Label: "攻击"},
-		{Gamepad: "a", Key: "k", Code: "KeyK", KeyCode: 75, Label: "跳跃"},
-		{Gamepad: "b", Key: "l", Code: "KeyL", KeyCode: 76, Label: "副攻击"},
-		{Gamepad: "y", Key: "i", Code: "KeyI", KeyCode: 73, Label: "技能面板"},
-		{Gamepad: "r1", Key: "j", Code: "KeyJ", KeyCode: 74, Label: "攻击"},
-		{Gamepad: "r2", Key: "l", Code: "KeyL", KeyCode: 76, Label: "副攻击"},
-		{Gamepad: "l1", Key: "i", Code: "KeyI", KeyCode: 73, Label: "技能面板"},
-		{Gamepad: "start", Key: "Enter", Code: "Enter", KeyCode: 13, Label: "确认/暂停"},
+		{Gamepad: "dpad_up", Key: "w", Label: "上"},
+		{Gamepad: "dpad_down", Key: "s", Label: "下"},
+		{Gamepad: "dpad_left", Key: "a", Label: "左"},
+		{Gamepad: "dpad_right", Key: "d", Label: "右"},
+		{Gamepad: "x", Key: "j", Label: "攻击"},
+		{Gamepad: "a", Key: "k", Label: "跳跃"},
+		{Gamepad: "b", Key: "l", Label: "副攻击"},
+		{Gamepad: "y", Key: "i", Label: "技能面板"},
+		{Gamepad: "r1", Key: "j", Label: "攻击"},
+		{Gamepad: "r2", Key: "l", Label: "副攻击"},
+		{Gamepad: "l1", Key: "i", Label: "技能面板"},
+		{Gamepad: "start", Key: "Enter", Label: "确认/暂停"},
 	}
 }
 
 // GenericFlashKeymap returns a sensible default keymap for user-supplied Flash games.
 func GenericFlashKeymap() []KeyBinding {
 	return []KeyBinding{
-		{Gamepad: "dpad_up", Key: "ArrowUp", Code: "ArrowUp", KeyCode: 38, Label: "上"},
-		{Gamepad: "dpad_down", Key: "ArrowDown", Code: "ArrowDown", KeyCode: 40, Label: "下"},
-		{Gamepad: "dpad_left", Key: "ArrowLeft", Code: "ArrowLeft", KeyCode: 37, Label: "左"},
-		{Gamepad: "dpad_right", Key: "ArrowRight", Code: "ArrowRight", KeyCode: 39, Label: "右"},
-		{Gamepad: "x", Key: "j", Code: "KeyJ", KeyCode: 74, Label: "主动作(J)"},
-		{Gamepad: "a", Key: " ", Code: "Space", KeyCode: 32, Label: "跳跃/确认"},
-		{Gamepad: "b", Key: "k", Code: "KeyK", KeyCode: 75, Label: "次动作(K)"},
-		{Gamepad: "y", Key: "l", Code: "KeyL", KeyCode: 76, Label: "技能(L)"},
-		{Gamepad: "start", Key: "Enter", Code: "Enter", KeyCode: 13, Label: "开始/暂停"},
+		{Gamepad: "dpad_up", Key: "ArrowUp", Label: "上"},
+		{Gamepad: "dpad_down", Key: "ArrowDown", Label: "下"},
+		{Gamepad: "dpad_left", Key: "ArrowLeft", Label: "左"},
+		{Gamepad: "dpad_right", Key: "ArrowRight", Label: "右"},
+		{Gamepad: "x", Key: "j", Label: "主动作(J)"},
+		{Gamepad: "a", Key: " ", Label: "跳跃/确认"},
+		{Gamepad: "b", Key: "k", Label: "次动作(K)"},
+		{Gamepad: "y", Key: "l", Label: "技能(L)"},
+		{Gamepad: "start", Key: "Enter", Label: "开始/暂停"},
 	}
 }
 
@@ -78,14 +75,14 @@ func GenericFlashKeymap() []KeyBinding {
 // ArrowDown drops the claw, ArrowUp throws dynamite.
 func GoldMinerKeymap() []KeyBinding {
 	return []KeyBinding{
-		{Gamepad: "dpad_down", Key: "ArrowDown", Code: "ArrowDown", KeyCode: 40, Label: "放钩子"},
-		{Gamepad: "a", Key: "ArrowDown", Code: "ArrowDown", KeyCode: 40, Label: "放钩子"},
-		{Gamepad: "r2", Key: "ArrowDown", Code: "ArrowDown", KeyCode: 40, Label: "放钩子"},
-		{Gamepad: "dpad_up", Key: "ArrowUp", Code: "ArrowUp", KeyCode: 38, Label: "丢炸药"},
-		{Gamepad: "x", Key: "ArrowUp", Code: "ArrowUp", KeyCode: 38, Label: "丢炸药"},
-		{Gamepad: "b", Key: "ArrowUp", Code: "ArrowUp", KeyCode: 38, Label: "丢炸药"},
-		{Gamepad: "r1", Key: "ArrowUp", Code: "ArrowUp", KeyCode: 38, Label: "丢炸药"},
-		{Gamepad: "start", Key: "Enter", Code: "Enter", KeyCode: 13, Label: "确认"},
+		{Gamepad: "dpad_down", Key: "ArrowDown", Label: "放钩子"},
+		{Gamepad: "a", Key: "ArrowDown", Label: "放钩子"},
+		{Gamepad: "r2", Key: "ArrowDown", Label: "放钩子"},
+		{Gamepad: "dpad_up", Key: "ArrowUp", Label: "丢炸药"},
+		{Gamepad: "x", Key: "ArrowUp", Label: "丢炸药"},
+		{Gamepad: "b", Key: "ArrowUp", Label: "丢炸药"},
+		{Gamepad: "r1", Key: "ArrowUp", Label: "丢炸药"},
+		{Gamepad: "start", Key: "Enter", Label: "确认"},
 	}
 }
 
@@ -98,7 +95,6 @@ func DefaultGames() []Game {
 			Badge:          "动作",
 			Subtitle:       "经典国产横版动作格斗 · 内置 Ruffle 原生内核离线运行",
 			AccentColor:    "#F97316",
-			SWFURL:         "/roms/yanlong1.swf",
 			Builtin:        true,
 			ControlSummary: "左摇杆/十字键=移动 · X=攻击 · A=跳跃 · B=副攻击 · Y=技能 · 右摇杆+L2=鼠标点击 · Select+Start=退出",
 			Keymap:         Yanlong1Keymap(),
@@ -109,7 +105,6 @@ func DefaultGames() []Game {
 			Badge:          "休闲",
 			Subtitle:       "经典中文挖矿小游戏 · 抓大金块赢高分",
 			AccentColor:    "#EAB308",
-			SWFURL:         "/roms/goldminer.swf",
 			Builtin:        true,
 			ControlSummary: "右摇杆+L2(或触屏)=点开始/买道具 · A/下=放钩子 · X/B/上=丢炸药 · Select+Start=退出",
 			Keymap:         GoldMinerKeymap(),
@@ -150,10 +145,9 @@ func ListGames(romsDir string) []Game {
 			Badge:          "SWF",
 			Subtitle:       "本地自定义 Flash ROM",
 			AccentColor:    "#38BDF8",
-			SWFURL:         "/roms/" + id + ".swf",
 			Builtin:        false,
 			FilePath:       fullPath,
-			ControlSummary: "方向键/左摇杆=移动 · X/A/B/Y=动作 · 右摇杆=菜单指针",
+			ControlSummary: "方向键/左摇杆=移动 · X/A/B/Y=动作 · 右摇杆+L2=鼠标点击 · Select+Start=退出",
 			Keymap:         GenericFlashKeymap(),
 		})
 	}
