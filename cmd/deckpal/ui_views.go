@@ -193,6 +193,7 @@ func (app *AppState) view(c *ui.Context) {
 								TabSites:    "网站导航",
 								TabClash:    "网络加速",
 								TabFiles:    "文件管理",
+								TabFlash:    "Flash 游乐场",
 								TabSettings: "设置",
 							}
 
@@ -244,6 +245,8 @@ func (app *AppState) view(c *ui.Context) {
 					app.viewClash(c)
 				case TabFiles:
 					app.viewFiles(c)
+				case TabFlash:
+					app.viewFlash(c)
 				case TabSettings:
 					app.viewSettings(c)
 				}
@@ -273,6 +276,10 @@ func (app *AppState) view(c *ui.Context) {
 					case TabSites:
 						renderKeyHint(c, "◀ ▶ ▲ ▼", "选择网站")
 						renderKeyHint(c, "A", "Steam 浏览器打开")
+					case TabFlash:
+						renderKeyHint(c, "▲ ▼", "选择游戏")
+						renderKeyHint(c, "A", "开始游玩")
+						renderKeyHint(c, "X", "刷新 ROM")
 					case TabClash:
 						if app.qrOpen {
 							renderKeyHint(c, "B", "返回网络加速")
@@ -1550,6 +1557,91 @@ func (app *AppState) viewSites(c *ui.Context) {
 					}
 				})
 			}
+		})
+	})
+}
+
+// Flash 游乐场：内置 Ruffle WASM 离线运行经典 Flash 游戏（复用 Steam 内置浏览器 + 手柄映射）
+func (app *AppState) viewFlash(c *ui.Context) {
+	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(4, 0).Children(func() {
+		ui.Column(c).Width(760).Gap(14).Children(func() {
+			// 顶部引擎状态卡片
+			ui.Column(c).
+				WidthPercent(100).
+				Radius(18).
+				Background(ui.RGBA(22, 29, 43, 0.84)).
+				Border(1, ui.RGBA(255, 255, 255, 0.10)).
+				Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.42)).
+				Padding(16, 20).
+				Gap(8).
+				Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+						dot := ui.Hex("#38BDF8")
+						statusText := "内置 Ruffle 原生内核已就绪"
+						if app.flashSession != nil {
+							dot = ui.Hex("#34D399")
+							statusText = "游戏运行中 · Select+Start 退出"
+						} else if app.flashLaunching {
+							dot = ui.Hex("#F59E0B")
+							statusText = "正在启动游戏..."
+						} else if app.flashServer != nil {
+							dot = ui.Hex("#34D399")
+							statusText = fmt.Sprintf("WASM 服务运行中 · %s", app.flashServer.URL)
+						}
+						ui.Box(c).Size(10, 10).Radius(5).Background(dot)
+						ui.Text(c, "Flash 游乐场").FontSize(20).Bold().TextColor(ui.Hex("#F8FAFC"))
+						ui.Spacer(c)
+						ui.Box(c).
+							Background(ui.RGBA(255, 255, 255, 0.07)).
+							Border(1, ui.RGBA(255, 255, 255, 0.09)).
+							Radius(999).
+							Padding(5, 12).
+							Children(func() {
+								ui.Text(c, statusText).FontSize(12).TextColor(ui.Hex("#CBD5E1"))
+							})
+					})
+					ui.Text(c, "内嵌官方 Ruffle 原生引擎（免安装系统应用），在当前游戏容器全屏运行并直连 Steam Deck 手柄；自定义 .swf 可放入 "+app.flashRomsDir).
+						FontSize(12).TextColor(ui.Hex("#94A3B8"))
+				})
+
+			// 游戏列表
+			ui.Column(c).
+				WidthPercent(100).
+				Radius(18).
+				Background(ui.RGBA(22, 29, 43, 0.84)).
+				Border(1, ui.RGBA(255, 255, 255, 0.10)).
+				Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.42)).
+				Padding(10).
+				Gap(8).
+				Children(func() {
+					for idx, game := range app.flashGames {
+						i := idx
+						g := game
+						focused := (app.flashFocus == i)
+						sub := g.Subtitle + " · " + g.ControlSummary
+						if renderListRow(c, g.Name, sub, focused, func() {
+							ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+								ui.Box(c).
+									Background(ui.RGBA(249, 115, 22, 0.18)).
+									Border(1, ui.RGBA(249, 115, 22, 0.40)).
+									Radius(999).
+									Padding(4, 11).
+									Children(func() {
+										ui.Text(c, g.Badge).FontSize(11).Bold().TextColor(ui.Hex("#FDBA74"))
+									})
+								if focused {
+									renderCircleKey(c, "A", true)
+									ui.Text(c, "游玩").FontSize(12).Bold().TextColor(ui.Hex("#F8FAFC"))
+								}
+							})
+						}) {
+							app.flashFocus = i
+							mygo.Haptics.Selection()
+							app.launchFlashGame(i)
+							c.Toast(fmt.Sprintf("正在启动《%s》", g.Name))
+						}
+					}
+				})
 		})
 	})
 }
