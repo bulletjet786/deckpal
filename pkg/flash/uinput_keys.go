@@ -53,6 +53,8 @@ func linuxKeyCode(key string) (uint16, bool) {
 		return 25, true
 	case "enter", "return":
 		return 28, true
+	case "control", "ctrl", "leftctrl":
+		return 29, true
 	case "a":
 		return 30, true
 	case "s":
@@ -71,6 +73,8 @@ func linuxKeyCode(key string) (uint16, bool) {
 		return 37, true
 	case "l":
 		return 38, true
+	case "shift", "leftshift":
+		return 42, true
 	case "z":
 		return 44, true
 	case "x":
@@ -103,8 +107,8 @@ func linuxKeyCode(key string) (uint16, bool) {
 func allSupportedLinuxKeyCodes() []uint16 {
 	return []uint16{
 		1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
-		16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 28,
-		30, 31, 32, 33, 34, 35, 36, 37, 38,
+		16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 28, 29,
+		30, 31, 32, 33, 34, 35, 36, 37, 38, 42,
 		44, 45, 46, 47, 48, 49, 50, 57,
 		103, 105, 106, 108,
 	}

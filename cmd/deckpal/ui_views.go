@@ -278,9 +278,11 @@ func (app *AppState) view(c *ui.Context) {
 						renderKeyHint(c, "◀ ▶ ▲ ▼", "选择网站")
 						renderKeyHint(c, "A", "Steam 浏览器打开")
 					case TabFlash:
+						renderKeyHint(c, "L2 / R2", "切换分类")
 						renderKeyHint(c, "◀ ▶ ▲ ▼", "选择游戏")
-						if app.flashFocus >= 0 && app.flashFocus < len(app.flashGames) {
-							g := app.flashGames[app.flashFocus]
+						fgames := app.filteredFlashGames()
+						if app.flashFocus >= 0 && app.flashFocus < len(fgames) {
+							g := fgames[app.flashFocus]
 							if !g.Installed {
 								renderKeyHint(c, "A", "下载游戏")
 							} else if g.HasUpdate {
@@ -292,7 +294,7 @@ func (app *AppState) view(c *ui.Context) {
 								renderKeyHint(c, "Y", "删除本地")
 							}
 						}
-						renderKeyHint(c, "X", "刷新云端目录")
+						renderKeyHint(c, "X", "刷新目录")
 					case TabClash:
 						if app.qrOpen {
 							renderKeyHint(c, "B", "返回网络加速")
@@ -1574,11 +1576,14 @@ func (app *AppState) viewSites(c *ui.Context) {
 	})
 }
 
-// Flash 游乐场：云端按需下载 + 3 列封面网格视图（内置 Ruffle 原生内核 + uinput 手柄适配）
+// Flash 游乐场：云端按需下载 + 分类筛选 + 窗口化 3 列封面网格视图（内置 Ruffle 原生内核 + uinput 手柄适配）
 func (app *AppState) viewFlash(c *ui.Context) {
-	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(4, 0).Children(func() {
-		ui.Column(c).Width(1040).Gap(16).Children(func() {
-			// 1. 顶部精简标题栏 + 状态胶囊 + 刷新按钮
+	games := app.filteredFlashGames()
+	app.clampFlashFocus()
+
+	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(2, 0).Children(func() {
+		ui.Column(c).Width(1040).Gap(10).Children(func() {
+			// 1. 顶部精简标题栏 + 状态胶囊 + 页码 + 刷新按钮
 			installedCount := 0
 			for _, g := range app.flashGames {
 				if g.Installed {
@@ -1586,7 +1591,7 @@ func (app *AppState) viewFlash(c *ui.Context) {
 				}
 			}
 
-			ui.Row(c).WidthPercent(100).AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Row(c).WidthPercent(100).AlignItems(ui.Center).Gap(10).Children(func() {
 				dot := ui.Hex("#38BDF8")
 				statusText := fmt.Sprintf("云端收录 %d 款 · 本地已装 %d 款", len(app.flashGames), installedCount)
 				if app.flashSession != nil {
@@ -1604,7 +1609,7 @@ func (app *AppState) viewFlash(c *ui.Context) {
 				}
 
 				ui.Box(c).Size(10, 10).Radius(5).Background(dot)
-				ui.Text(c, "Flash 游乐场").FontSize(22).Bold().TextColor(ui.Hex("#F8FAFC"))
+				ui.Text(c, "Flash 游乐场").FontSize(20).Bold().TextColor(ui.Hex("#F8FAFC"))
 
 				ui.Box(c).
 					Background(ui.RGBA(255, 255, 255, 0.07)).
@@ -1617,8 +1622,20 @@ func (app *AppState) viewFlash(c *ui.Context) {
 
 				ui.Spacer(c)
 
+				if len(games) > 0 {
+					ui.Box(c).
+						Background(ui.RGBA(56, 189, 248, 0.12)).
+						Border(1, ui.RGBA(56, 189, 248, 0.24)).
+						Radius(999).
+						Padding(4, 11).
+						Children(func() {
+							ui.Text(c, fmt.Sprintf("%d / %d", app.flashFocus+1, len(games))).
+								FontSize(12).Bold().TextColor(ui.Hex("#7DD3FC"))
+						})
+				}
+
 				refreshBtn := ui.ButtonBase(c).
-					Padding(6, 14).
+					Padding(5, 12).
 					Radius(999).
 					Gap(6).
 					Background(ui.RGBA(255, 255, 255, 0.07)).
@@ -1632,16 +1649,113 @@ func (app *AppState) viewFlash(c *ui.Context) {
 				}
 			})
 
-			// 2. 3 列封面卡片网格
-			if len(app.flashGames) == 0 {
-				emptyText := "正在连接云端游戏目录..."
-				if !app.flashSyncing {
-					emptyText = "暂未获取到游戏列表，请按 X 刷新或将自定义 .swf 放入 " + app.flashRomsDir
+			// 2. 分类筛选胶囊栏（L2 / R2 手柄快速切换，亦支持点击）+ 触屏/鼠标翻页按钮
+			totalRows := (len(games) + flashGridCols - 1) / flashGridCols
+			focusedRow := app.flashFocus / flashGridCols
+			startRow := 0
+			if focusedRow >= flashGridVisibleRows {
+				startRow = focusedRow - flashGridVisibleRows + 1
+			}
+			endRow := startRow + flashGridVisibleRows
+			if endRow > totalRows {
+				endRow = totalRows
+				startRow = endRow - flashGridVisibleRows
+				if startRow < 0 {
+					startRow = 0
+				}
+			}
+
+			ui.Row(c).WidthPercent(100).AlignItems(ui.Center).Gap(8).Children(func() {
+				renderKeyCap(c, "L2")
+				for _, cat := range flashCategoryOrder {
+					category := cat
+					active := (app.flashCategory == category || (app.flashCategory == "" && category == "全部"))
+					cnt := app.flashCategoryCount(category)
+					label := fmt.Sprintf("%s %d", category, cnt)
+					pill := ui.ButtonBase(c).
+						Padding(5, 12).
+						Radius(999)
+					if active {
+						pill.LinearGradient(ui.LinearGradient{
+							From:  ui.Hex("#38BDF8"),
+							To:    ui.Hex("#1D7AFC"),
+							Angle: 135,
+						}).Shadow(0, 4, 14, 0, ui.RGBA(56, 189, 248, 0.32))
+					} else {
+						pill.Background(ui.RGBA(255, 255, 255, 0.06)).
+							Border(1, ui.RGBA(255, 255, 255, 0.09))
+					}
+					pill.Children(func() {
+						fg := ui.Hex("#CBD5E1")
+						if active {
+							fg = ui.Hex("#FFFFFF")
+						}
+						ui.Text(c, label).FontSize(12).Bold().TextColor(fg)
+					})
+					if pill.Clicked() {
+						app.setFlashCategory(category)
+					}
+				}
+				renderKeyCap(c, "R2")
+
+				ui.Spacer(c)
+
+				if totalRows > flashGridVisibleRows {
+					prevBtn := ui.ButtonBase(c).
+						Padding(4, 10).
+						Radius(8).
+						Background(ui.RGBA(255, 255, 255, 0.06)).
+						Border(1, ui.RGBA(255, 255, 255, 0.10)).
+						Children(func() {
+							ui.Text(c, "▲ 上翻").FontSize(11).TextColor(ui.Hex("#CBD5E1"))
+						})
+					if prevBtn.Clicked() {
+						next := app.flashFocus - flashGridCols*flashGridVisibleRows
+						if next < 0 {
+							next = 0
+						}
+						app.flashFocus = next
+						mygo.Haptics.Selection()
+					}
+
+					ui.Text(c, fmt.Sprintf("第 %d-%d / %d 行", startRow+1, endRow, totalRows)).
+						FontSize(11).TextColor(ui.Hex("#64748B"))
+
+					nextBtn := ui.ButtonBase(c).
+						Padding(4, 10).
+						Radius(8).
+						Background(ui.RGBA(255, 255, 255, 0.06)).
+						Border(1, ui.RGBA(255, 255, 255, 0.10)).
+						Children(func() {
+							ui.Text(c, "下翻 ▼").FontSize(11).TextColor(ui.Hex("#CBD5E1"))
+						})
+					if nextBtn.Clicked() {
+						next := app.flashFocus + flashGridCols*flashGridVisibleRows
+						if next >= len(games) {
+							next = len(games) - 1
+						}
+						app.flashFocus = next
+						mygo.Haptics.Selection()
+					}
+				}
+			})
+
+			// 3. 窗口化 3 列 × 2 行封面卡片网格（始终将焦点行锁定在屏幕视口内，50+ 款游戏流畅 60fps 浏览）
+			if len(games) == 0 {
+				emptyText := "当前分类下暂无游戏，按 L2 / R2 切换其它分类"
+				if len(app.flashGames) == 0 {
+					if app.flashSyncing {
+						emptyText = "正在连接云端游戏目录..."
+					} else {
+						emptyText = "暂未获取到游戏列表，请按 X 刷新或将自定义 .swf 放入 " + app.flashRomsDir
+					}
+				} else if app.flashCategory == "已安装" {
+					emptyText = "暂未下载任何 Flash 游戏，切换到「全部」按 A 即可一键下载游玩"
 				}
 				ui.Column(c).
 					WidthPercent(100).
 					Center().
-					Padding(48, 24).
+					Padding(56, 24).
 					Radius(18).
 					Background(ui.RGBA(22, 29, 43, 0.80)).
 					Border(1, ui.RGBA(255, 255, 255, 0.09)).
@@ -1650,15 +1764,16 @@ func (app *AppState) viewFlash(c *ui.Context) {
 						ui.Text(c, emptyText).FontSize(14).TextColor(ui.Hex("#94A3B8"))
 					})
 			} else {
-				for rowStart := 0; rowStart < len(app.flashGames); rowStart += flashGridCols {
+				for row := startRow; row < endRow; row++ {
+					rowStart := row * flashGridCols
 					rowEnd := rowStart + flashGridCols
-					if rowEnd > len(app.flashGames) {
-						rowEnd = len(app.flashGames)
+					if rowEnd > len(games) {
+						rowEnd = len(games)
 					}
 					ui.Row(c).WidthPercent(100).Gap(18).Children(func() {
 						for idx := rowStart; idx < rowEnd; idx++ {
 							i := idx
-							g := app.flashGames[i]
+							g := games[i]
 							focused := (app.flashFocus == i)
 							isDownloading := (app.flashDownloadingID == g.ID)
 
@@ -1668,51 +1783,53 @@ func (app *AppState) viewFlash(c *ui.Context) {
 							}
 
 							card := ui.ButtonBase(c).
-								Size(334, 256).
-								Padding(10).
-								Radius(18)
+								Size(334, 212).
+								Padding(9).
+								Radius(16)
 
 							if focused {
 								card.Background(ui.RGBA(28, 37, 56, 0.94)).
 									Border(1.5, ui.RGBA(224, 242, 254, 0.90)).
-									Shadow(0, 14, 34, 0, ui.RGBA(147, 197, 253, 0.30))
+									Shadow(0, 12, 30, 0, ui.RGBA(147, 197, 253, 0.30))
 							} else {
 								card.Background(ui.RGBA(22, 29, 43, 0.82)).
 									Border(1, ui.RGBA(255, 255, 255, 0.09)).
-									Shadow(0, 10, 24, 0, ui.RGBA(0, 0, 0, 0.35))
+									Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.35))
 							}
 
 							card.Children(func() {
-								ui.Column(c).Fill().Gap(10).Children(func() {
-									// 顶部 16:10 封面区
+								ui.Column(c).Fill().Gap(8).Children(func() {
+									// 顶部封面区
+									app.flashCoverMu.Lock()
 									bm := app.flashCoverCache[g.ID]
+									app.flashCoverMu.Unlock()
 									if bm != nil {
 										ui.Image(c, bm).
-											Size(314, 152).
-											Radius(12).
+											Size(316, 124).
+											Radius(10).
 											Fit(ui.Cover)
 									} else {
 										ui.Column(c).
-											Size(314, 152).
+											Size(316, 124).
 											Center().
-											Radius(12).
+											Radius(10).
 											LinearGradient(ui.LinearGradient{
 												From:  ui.RGBA(30, 41, 59, 0.95),
 												To:    ui.RGBA(15, 23, 42, 0.95),
 												Angle: 135,
 											}).
 											Border(1, ui.RGBA(255, 255, 255, 0.08)).
-											Gap(6).
+											Gap(5).
 											Children(func() {
-												ui.Text(c, g.Name).FontSize(20).Bold().TextColor(ui.Hex("#F8FAFC"))
-												ui.Text(c, g.Badge).FontSize(12).TextColor(ui.Hex("#94A3B8"))
+												ui.Text(c, g.Name).FontSize(18).Bold().TextColor(ui.Hex("#F8FAFC"))
+												ui.Text(c, g.Badge).FontSize(11).TextColor(ui.Hex("#94A3B8"))
 											})
 									}
 
-									// 中部标题 + 分类与安装状态胶囊
+									// 底部标题 + 分类与安装状态胶囊
 									ui.Column(c).WidthPercent(100).Padding(0, 4).Gap(4).Children(func() {
 										ui.Row(c).WidthPercent(100).AlignItems(ui.Center).Gap(8).Children(func() {
-											ui.Text(c, g.Name).FontSize(16).Bold().TextColor(ui.Hex("#F8FAFC"))
+											ui.Text(c, g.Name).FontSize(15).Bold().TextColor(ui.Hex("#F8FAFC"))
 											ui.Spacer(c)
 
 											// 状态徽章
@@ -1738,9 +1855,9 @@ func (app *AppState) viewFlash(c *ui.Context) {
 											ui.Box(c).
 												Background(pillBg).
 												Radius(999).
-												Padding(3, 9).
+												Padding(2, 8).
 												Children(func() {
-													ui.Text(c, pillText).FontSize(11).Bold().TextColor(pillFg)
+													ui.Text(c, pillText).FontSize(10).Bold().TextColor(pillFg)
 												})
 										})
 
@@ -1783,9 +1900,9 @@ func (app *AppState) viewFlash(c *ui.Context) {
 				}
 			}
 
-			// 3. 当前聚焦游戏的按键说明提示条
-			if app.flashFocus >= 0 && app.flashFocus < len(app.flashGames) {
-				sel := app.flashGames[app.flashFocus]
+			// 4. 当前聚焦游戏的按键说明提示条
+			if app.flashFocus >= 0 && app.flashFocus < len(games) {
+				sel := games[app.flashFocus]
 				hint := sel.ControlSummary
 				if hint == "" {
 					hint = "按 A 下载游戏与专属 Steam Deck 手柄配置"
@@ -1793,7 +1910,7 @@ func (app *AppState) viewFlash(c *ui.Context) {
 				ui.Row(c).
 					WidthPercent(100).
 					AlignItems(ui.Center).
-					Padding(10, 16).
+					Padding(8, 14).
 					Radius(12).
 					Background(ui.RGBA(22, 29, 43, 0.78)).
 					Border(1, ui.RGBA(255, 255, 255, 0.08)).

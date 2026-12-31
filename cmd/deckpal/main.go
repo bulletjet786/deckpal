@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"deckpal/pkg/clash"
@@ -67,6 +68,10 @@ const (
 
 const siteGridCols = 3
 const flashGridCols = 3
+const flashGridVisibleRows = 2
+const flashCoverMaxConcurrency = 4
+
+var flashCategoryOrder = []string{"全部", "已安装", "动作", "格斗", "闯关", "街机", "竞速", "休闲"}
 
 type AppState struct {
 	win        *mygo.Window
@@ -141,8 +146,12 @@ type AppState struct {
 	// Embedded Flash / Ruffle Module (Native Linux Vulkan + uinput on SteamOS, R2 on-demand ROMs)
 	flashStore            *flash.Store
 	flashGames            []flash.Game
+	flashCategory         string
 	flashFocus            int
 	flashCoverCache       map[string]*ui.Bitmap
+	flashCoverMu          sync.Mutex
+	flashCoverInFlight    map[string]bool
+	flashCoverSem         chan struct{}
 	flashSyncing          bool
 	flashDownloadingID    string
 	flashDownloadProgress string
@@ -161,10 +170,13 @@ func newAppState() *AppState {
 		isDesktopMode:   clash.IsDesktopMode(),
 		hasUserPassword: clash.HasUserPassword(),
 		sites:           sites.DefaultSites(),
-		flashStore:      fStore,
-		flashRomsDir:    flash.DefaultRomsDir(),
-		flashGames:      fStore.LoadLocalGames(),
-		flashCoverCache: make(map[string]*ui.Bitmap),
+		flashStore:         fStore,
+		flashRomsDir:       flash.DefaultRomsDir(),
+		flashGames:         fStore.LoadLocalGames(),
+		flashCategory:      "全部",
+		flashCoverCache:    make(map[string]*ui.Bitmap),
+		flashCoverInFlight: make(map[string]bool),
+		flashCoverSem:      make(chan struct{}, flashCoverMaxConcurrency),
 	}
 
 	// 从 mygo/plugins/preferences 加载持久化设置（默认关闭开发者选项与网络加速界面）
@@ -353,6 +365,78 @@ func (app *AppState) openSite(idx int) {
 	}
 }
 
+func (app *AppState) filteredFlashGames() []flash.Game {
+	cat := app.flashCategory
+	if cat == "" || cat == "全部" {
+		return app.flashGames
+	}
+	out := make([]flash.Game, 0, len(app.flashGames))
+	for _, g := range app.flashGames {
+		if cat == "已安装" {
+			if g.Installed {
+				out = append(out, g)
+			}
+		} else if g.Badge == cat {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+func (app *AppState) flashCategoryCount(cat string) int {
+	if cat == "" || cat == "全部" {
+		return len(app.flashGames)
+	}
+	n := 0
+	for _, g := range app.flashGames {
+		if cat == "已安装" {
+			if g.Installed {
+				n++
+			}
+		} else if g.Badge == cat {
+			n++
+		}
+	}
+	return n
+}
+
+func (app *AppState) clampFlashFocus() {
+	n := len(app.filteredFlashGames())
+	if n == 0 {
+		app.flashFocus = 0
+		return
+	}
+	if app.flashFocus < 0 {
+		app.flashFocus = 0
+	} else if app.flashFocus >= n {
+		app.flashFocus = n - 1
+	}
+}
+
+func (app *AppState) setFlashCategory(cat string) {
+	if cat == "" {
+		cat = "全部"
+	}
+	if app.flashCategory == cat {
+		return
+	}
+	app.flashCategory = cat
+	app.flashFocus = 0
+	mygo.Haptics.Selection()
+}
+
+func (app *AppState) cycleFlashCategory(delta int) {
+	cur := 0
+	for i, c := range flashCategoryOrder {
+		if c == app.flashCategory {
+			cur = i
+			break
+		}
+	}
+	next := (cur + delta + len(flashCategoryOrder)) % len(flashCategoryOrder)
+	app.setFlashCategory(flashCategoryOrder[next])
+}
+
 func (app *AppState) syncFlashCatalog(userInitiated bool) {
 	if app.flashStore == nil || app.flashSyncing {
 		return
@@ -371,9 +455,7 @@ func (app *AppState) syncFlashCatalog(userInitiated bool) {
 			app.win.Update(func() {
 				app.flashSyncing = false
 				app.flashGames = games
-				if app.flashFocus >= len(app.flashGames) {
-					app.flashFocus = 0
-				}
+				app.clampFlashFocus()
 				if err != nil {
 					if userInitiated {
 						app.statusMsg = fmt.Sprintf("云端目录同步失败，已显示本地缓存 (%v)", err)
@@ -392,45 +474,71 @@ func (app *AppState) syncFlashCatalog(userInitiated bool) {
 }
 
 func (app *AppState) loadFlashCovers(games []flash.Game) {
-	if app.flashStore == nil {
+	if app.flashStore == nil || len(games) == 0 {
 		return
 	}
-	for _, g := range games {
-		game := g
-		if game.CoverRelPath == "" && game.CoverPath == "" {
-			continue
-		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			coverPath, err := app.flashStore.EnsureCover(ctx, game)
-			if err != nil || coverPath == "" {
-				return
+	go func() {
+		for _, g := range games {
+			game := g
+			if game.CoverRelPath == "" && game.CoverPath == "" {
+				continue
 			}
-			data, err := os.ReadFile(coverPath)
-			if err != nil {
-				return
+
+			app.flashCoverMu.Lock()
+			if app.flashCoverInFlight == nil {
+				app.flashCoverInFlight = make(map[string]bool)
 			}
-			bm, err := ui.DecodeBitmap(data)
-			if err != nil {
-				return
+			_, alreadyLoaded := app.flashCoverCache[game.ID]
+			if alreadyLoaded || app.flashCoverInFlight[game.ID] {
+				app.flashCoverMu.Unlock()
+				continue
 			}
-			if app.win != nil {
-				app.win.Update(func() {
-					if app.flashCoverCache == nil {
-						app.flashCoverCache = make(map[string]*ui.Bitmap)
-					}
-					app.flashCoverCache[game.ID] = bm
-					for i := range app.flashGames {
-						if app.flashGames[i].ID == game.ID {
-							app.flashGames[i].CoverPath = coverPath
-							break
+			app.flashCoverInFlight[game.ID] = true
+			app.flashCoverMu.Unlock()
+
+			// Bounded concurrency (max 4 simultaneous cover downloads) to avoid saturating domestic R2 bandwidth.
+			app.flashCoverSem <- struct{}{}
+			go func() {
+				defer func() {
+					<-app.flashCoverSem
+					app.flashCoverMu.Lock()
+					delete(app.flashCoverInFlight, game.ID)
+					app.flashCoverMu.Unlock()
+				}()
+
+				ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+				defer cancel()
+				coverPath, err := app.flashStore.EnsureCover(ctx, game)
+				if err != nil || coverPath == "" {
+					return
+				}
+				data, err := os.ReadFile(coverPath)
+				if err != nil {
+					return
+				}
+				bm, err := ui.DecodeBitmap(data)
+				if err != nil {
+					return
+				}
+				if app.win != nil {
+					app.win.Update(func() {
+						app.flashCoverMu.Lock()
+						if app.flashCoverCache == nil {
+							app.flashCoverCache = make(map[string]*ui.Bitmap)
 						}
-					}
-				})
-			}
-		}()
-	}
+						app.flashCoverCache[game.ID] = bm
+						app.flashCoverMu.Unlock()
+						for i := range app.flashGames {
+							if app.flashGames[i].ID == game.ID {
+								app.flashGames[i].CoverPath = coverPath
+								break
+							}
+						}
+					})
+				}
+			}()
+		}
+	}()
 }
 
 func (app *AppState) stopFlashNative() {
@@ -440,10 +548,11 @@ func (app *AppState) stopFlashNative() {
 }
 
 func (app *AppState) triggerFlashPrimaryAction(idx int) {
-	if idx < 0 || idx >= len(app.flashGames) {
+	games := app.filteredFlashGames()
+	if idx < 0 || idx >= len(games) {
 		return
 	}
-	game := app.flashGames[idx]
+	game := games[idx]
 
 	if app.flashDownloadingID != "" {
 		app.statusMsg = "正在下载游戏资源，请稍候..."
@@ -512,13 +621,14 @@ func (app *AppState) downloadFlashGame(game flash.Game) {
 }
 
 func (app *AppState) triggerFlashUninstall(idx int) {
-	if idx < 0 || idx >= len(app.flashGames) {
+	games := app.filteredFlashGames()
+	if idx < 0 || idx >= len(games) {
 		return
 	}
 	if app.flashDownloadingID != "" || app.flashSession != nil || app.flashLaunching {
 		return
 	}
-	game := app.flashGames[idx]
+	game := games[idx]
 	if !game.Installed || game.Custom {
 		return
 	}
@@ -527,6 +637,7 @@ func (app *AppState) triggerFlashUninstall(idx int) {
 		return
 	}
 	app.flashGames = app.flashStore.LoadLocalGames()
+	app.clampFlashFocus()
 	app.statusMsg = fmt.Sprintf("已清理《%s》本地文件，可随时按 A 重新下载", game.Name)
 	mygo.Haptics.Light()
 }
@@ -1130,6 +1241,20 @@ func (app *AppState) startGamepadPoller() {
 				}
 			}
 
+			// L2 / R2: Flash 游乐场快速切换分类筛选
+			if app.currentTab == TabFlash {
+				if s.JustPressed(lastState, gamepad.LeftTrigger) && app.win != nil {
+					app.win.Update(func() {
+						app.cycleFlashCategory(-1)
+					})
+				}
+				if s.JustPressed(lastState, gamepad.RightTrigger) && app.win != nil {
+					app.win.Update(func() {
+						app.cycleFlashCategory(1)
+					})
+				}
+			}
+
 			// B 键 (East): 返回 / 取消
 			if s.JustPressed(lastState, gamepad.East) {
 				if app.win != nil {
@@ -1318,16 +1443,21 @@ func (app *AppState) startGamepadPoller() {
 								}
 							}
 						case TabFlash:
-							if len(app.flashGames) > 0 {
+							fgames := app.filteredFlashGames()
+							if len(fgames) > 0 {
+								app.clampFlashFocus()
 								prev := app.flashFocus
 								if goLeft && app.flashFocus > 0 {
 									app.flashFocus--
-								} else if goRight && app.flashFocus < len(app.flashGames)-1 {
+								} else if goRight && app.flashFocus < len(fgames)-1 {
 									app.flashFocus++
 								} else if goUp && app.flashFocus >= flashGridCols {
 									app.flashFocus -= flashGridCols
-								} else if goDown && app.flashFocus+flashGridCols < len(app.flashGames) {
+								} else if goDown && app.flashFocus+flashGridCols < len(fgames) {
 									app.flashFocus += flashGridCols
+								} else if goDown && app.flashFocus/flashGridCols < (len(fgames)-1)/flashGridCols {
+									// Pressing Down on the penultimate row when the final row is partial jumps cleanly to the last item
+									app.flashFocus = len(fgames) - 1
 								}
 								if app.flashFocus != prev {
 									mygo.Haptics.Selection()
