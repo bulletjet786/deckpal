@@ -6,6 +6,7 @@ import (
 
 	"deckpal/pkg/clash"
 	"deckpal/pkg/files"
+	"deckpal/pkg/flash"
 	"deckpal/pkg/steam"
 
 	"github.com/egoist/mygo"
@@ -277,9 +278,21 @@ func (app *AppState) view(c *ui.Context) {
 						renderKeyHint(c, "◀ ▶ ▲ ▼", "选择网站")
 						renderKeyHint(c, "A", "Steam 浏览器打开")
 					case TabFlash:
-						renderKeyHint(c, "▲ ▼", "选择游戏")
-						renderKeyHint(c, "A", "开始游玩")
-						renderKeyHint(c, "X", "刷新 ROM")
+						renderKeyHint(c, "◀ ▶ ▲ ▼", "选择游戏")
+						if app.flashFocus >= 0 && app.flashFocus < len(app.flashGames) {
+							g := app.flashGames[app.flashFocus]
+							if !g.Installed {
+								renderKeyHint(c, "A", "下载游戏")
+							} else if g.HasUpdate {
+								renderKeyHint(c, "A", "更新游戏")
+							} else {
+								renderKeyHint(c, "A", "开始游玩")
+							}
+							if g.Installed && !g.Custom {
+								renderKeyHint(c, "Y", "删除本地")
+							}
+						}
+						renderKeyHint(c, "X", "刷新云端目录")
 					case TabClash:
 						if app.qrOpen {
 							renderKeyHint(c, "B", "返回网络加速")
@@ -1561,84 +1574,235 @@ func (app *AppState) viewSites(c *ui.Context) {
 	})
 }
 
-// Flash 游乐场：内置 Ruffle WASM 离线运行经典 Flash 游戏（复用 Steam 内置浏览器 + 手柄映射）
+// Flash 游乐场：云端按需下载 + 3 列封面网格视图（内置 Ruffle 原生内核 + uinput 手柄适配）
 func (app *AppState) viewFlash(c *ui.Context) {
 	ui.Column(c).WidthPercent(100).AlignItems(ui.Center).Padding(4, 0).Children(func() {
-		ui.Column(c).Width(760).Gap(14).Children(func() {
-			// 顶部引擎状态卡片
-			ui.Column(c).
-				WidthPercent(100).
-				Radius(18).
-				Background(ui.RGBA(22, 29, 43, 0.84)).
-				Border(1, ui.RGBA(255, 255, 255, 0.10)).
-				Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.42)).
-				Padding(16, 20).
-				Gap(8).
-				Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-						dot := ui.Hex("#38BDF8")
-						statusText := "内置 Ruffle 原生内核已就绪"
-						if app.flashSession != nil {
-							dot = ui.Hex("#34D399")
-							statusText = "游戏运行中 · Select+Start 退出"
-						} else if app.flashLaunching {
-							dot = ui.Hex("#F59E0B")
-							statusText = "正在启动游戏..."
-						}
-						ui.Box(c).Size(10, 10).Radius(5).Background(dot)
-						ui.Text(c, "Flash 游乐场").FontSize(20).Bold().TextColor(ui.Hex("#F8FAFC"))
-						ui.Spacer(c)
-						ui.Box(c).
-							Background(ui.RGBA(255, 255, 255, 0.07)).
-							Border(1, ui.RGBA(255, 255, 255, 0.09)).
-							Radius(999).
-							Padding(5, 12).
-							Children(func() {
-								ui.Text(c, statusText).FontSize(12).TextColor(ui.Hex("#CBD5E1"))
-							})
-					})
-					ui.Text(c, "内嵌官方 Ruffle 原生引擎（免安装系统应用），在当前游戏容器全屏运行并直连 Steam Deck 手柄；自定义 .swf 可放入 "+app.flashRomsDir).
-						FontSize(12).TextColor(ui.Hex("#94A3B8"))
-				})
+		ui.Column(c).Width(1040).Gap(16).Children(func() {
+			// 1. 顶部精简标题栏 + 状态胶囊 + 刷新按钮
+			installedCount := 0
+			for _, g := range app.flashGames {
+				if g.Installed {
+					installedCount++
+				}
+			}
 
-			// 游戏列表
-			ui.Column(c).
-				WidthPercent(100).
-				Radius(18).
-				Background(ui.RGBA(22, 29, 43, 0.84)).
-				Border(1, ui.RGBA(255, 255, 255, 0.10)).
-				Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.42)).
-				Padding(10).
-				Gap(8).
-				Children(func() {
-					for idx, game := range app.flashGames {
-						i := idx
-						g := game
-						focused := (app.flashFocus == i)
-						sub := g.Subtitle + " · " + g.ControlSummary
-						if renderListRow(c, g.Name, sub, focused, func() {
-							ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-								ui.Box(c).
-									Background(ui.RGBA(249, 115, 22, 0.18)).
-									Border(1, ui.RGBA(249, 115, 22, 0.40)).
-									Radius(999).
-									Padding(4, 11).
-									Children(func() {
-										ui.Text(c, g.Badge).FontSize(11).Bold().TextColor(ui.Hex("#FDBA74"))
-									})
-								if focused {
-									renderCircleKey(c, "A", true)
-									ui.Text(c, "游玩").FontSize(12).Bold().TextColor(ui.Hex("#F8FAFC"))
-								}
-							})
-						}) {
-							app.flashFocus = i
-							mygo.Haptics.Selection()
-							app.launchFlashGame(i)
-							c.Toast(fmt.Sprintf("正在启动《%s》", g.Name))
-						}
+			ui.Row(c).WidthPercent(100).AlignItems(ui.Center).Gap(12).Children(func() {
+				dot := ui.Hex("#38BDF8")
+				statusText := fmt.Sprintf("云端收录 %d 款 · 本地已装 %d 款", len(app.flashGames), installedCount)
+				if app.flashSession != nil {
+					dot = ui.Hex("#34D399")
+					statusText = "游戏运行中 · 同时按 Select+Start 退出"
+				} else if app.flashLaunching {
+					dot = ui.Hex("#F59E0B")
+					statusText = "正在启动游戏..."
+				} else if app.flashDownloadingID != "" {
+					dot = ui.Hex("#38BDF8")
+					statusText = "下载中 · " + app.flashDownloadProgress
+				} else if app.flashSyncing {
+					dot = ui.Hex("#F59E0B")
+					statusText = "正在同步云端目录..."
+				}
+
+				ui.Box(c).Size(10, 10).Radius(5).Background(dot)
+				ui.Text(c, "Flash 游乐场").FontSize(22).Bold().TextColor(ui.Hex("#F8FAFC"))
+
+				ui.Box(c).
+					Background(ui.RGBA(255, 255, 255, 0.07)).
+					Border(1, ui.RGBA(255, 255, 255, 0.09)).
+					Radius(999).
+					Padding(4, 12).
+					Children(func() {
+						ui.Text(c, statusText).FontSize(12).TextColor(ui.Hex("#CBD5E1"))
+					})
+
+				ui.Spacer(c)
+
+				refreshBtn := ui.ButtonBase(c).
+					Padding(6, 14).
+					Radius(999).
+					Gap(6).
+					Background(ui.RGBA(255, 255, 255, 0.07)).
+					Border(1, ui.RGBA(255, 255, 255, 0.12)).
+					Children(func() {
+						renderCircleKey(c, "X", false)
+						ui.Text(c, "刷新目录").FontSize(12).Bold().TextColor(ui.Hex("#E2E8F0"))
+					})
+				if refreshBtn.Clicked() {
+					app.syncFlashCatalog(true)
+				}
+			})
+
+			// 2. 3 列封面卡片网格
+			if len(app.flashGames) == 0 {
+				emptyText := "正在连接云端游戏目录..."
+				if !app.flashSyncing {
+					emptyText = "暂未获取到游戏列表，请按 X 刷新或将自定义 .swf 放入 " + app.flashRomsDir
+				}
+				ui.Column(c).
+					WidthPercent(100).
+					Center().
+					Padding(48, 24).
+					Radius(18).
+					Background(ui.RGBA(22, 29, 43, 0.80)).
+					Border(1, ui.RGBA(255, 255, 255, 0.09)).
+					Gap(10).
+					Children(func() {
+						ui.Text(c, emptyText).FontSize(14).TextColor(ui.Hex("#94A3B8"))
+					})
+			} else {
+				for rowStart := 0; rowStart < len(app.flashGames); rowStart += flashGridCols {
+					rowEnd := rowStart + flashGridCols
+					if rowEnd > len(app.flashGames) {
+						rowEnd = len(app.flashGames)
 					}
-				})
+					ui.Row(c).WidthPercent(100).Gap(18).Children(func() {
+						for idx := rowStart; idx < rowEnd; idx++ {
+							i := idx
+							g := app.flashGames[i]
+							focused := (app.flashFocus == i)
+							isDownloading := (app.flashDownloadingID == g.ID)
+
+							accent := ui.Hex("#38BDF8")
+							if g.AccentColor != "" {
+								accent = ui.Hex(g.AccentColor)
+							}
+
+							card := ui.ButtonBase(c).
+								Size(334, 256).
+								Padding(10).
+								Radius(18)
+
+							if focused {
+								card.Background(ui.RGBA(28, 37, 56, 0.94)).
+									Border(1.5, ui.RGBA(224, 242, 254, 0.90)).
+									Shadow(0, 14, 34, 0, ui.RGBA(147, 197, 253, 0.30))
+							} else {
+								card.Background(ui.RGBA(22, 29, 43, 0.82)).
+									Border(1, ui.RGBA(255, 255, 255, 0.09)).
+									Shadow(0, 10, 24, 0, ui.RGBA(0, 0, 0, 0.35))
+							}
+
+							card.Children(func() {
+								ui.Column(c).Fill().Gap(10).Children(func() {
+									// 顶部 16:10 封面区
+									bm := app.flashCoverCache[g.ID]
+									if bm != nil {
+										ui.Image(c, bm).
+											Size(314, 152).
+											Radius(12).
+											Fit(ui.Cover)
+									} else {
+										ui.Column(c).
+											Size(314, 152).
+											Center().
+											Radius(12).
+											LinearGradient(ui.LinearGradient{
+												From:  ui.RGBA(30, 41, 59, 0.95),
+												To:    ui.RGBA(15, 23, 42, 0.95),
+												Angle: 135,
+											}).
+											Border(1, ui.RGBA(255, 255, 255, 0.08)).
+											Gap(6).
+											Children(func() {
+												ui.Text(c, g.Name).FontSize(20).Bold().TextColor(ui.Hex("#F8FAFC"))
+												ui.Text(c, g.Badge).FontSize(12).TextColor(ui.Hex("#94A3B8"))
+											})
+									}
+
+									// 中部标题 + 分类与安装状态胶囊
+									ui.Column(c).WidthPercent(100).Padding(0, 4).Gap(4).Children(func() {
+										ui.Row(c).WidthPercent(100).AlignItems(ui.Center).Gap(8).Children(func() {
+											ui.Text(c, g.Name).FontSize(16).Bold().TextColor(ui.Hex("#F8FAFC"))
+											ui.Spacer(c)
+
+											// 状态徽章
+											pillText := flash.FormatBytes(g.SWFSize)
+											if pillText == "" {
+												pillText = "云端"
+											}
+											pillBg := ui.RGBA(255, 255, 255, 0.08)
+											pillFg := ui.Hex("#CBD5E1")
+											if isDownloading {
+												pillText = "下载中"
+												pillBg = ui.RGBA(56, 189, 248, 0.20)
+												pillFg = ui.Hex("#7DD3FC")
+											} else if g.HasUpdate {
+												pillText = "有更新"
+												pillBg = ui.RGBA(245, 158, 11, 0.20)
+												pillFg = ui.Hex("#FCD34D")
+											} else if g.Installed {
+												pillText = "已安装"
+												pillBg = ui.RGBA(16, 185, 129, 0.18)
+												pillFg = ui.Hex("#34D399")
+											}
+											ui.Box(c).
+												Background(pillBg).
+												Radius(999).
+												Padding(3, 9).
+												Children(func() {
+													ui.Text(c, pillText).FontSize(11).Bold().TextColor(pillFg)
+												})
+										})
+
+										ui.Row(c).WidthPercent(100).AlignItems(ui.Center).Gap(8).Children(func() {
+											ui.Box(c).
+												Background(accent).
+												Radius(6).
+												Padding(2, 7).
+												Children(func() {
+													ui.Text(c, g.Badge).FontSize(10).Bold().TextColor(ui.Hex("#FFFFFF"))
+												})
+											ui.Text(c, g.Subtitle).FontSize(11).TextColor(ui.Hex("#94A3B8"))
+											ui.Spacer(c)
+											if focused {
+												actLabel := "下载"
+												if isDownloading {
+													actLabel = "下载中"
+												} else if g.HasUpdate {
+													actLabel = "更新"
+												} else if g.Installed {
+													actLabel = "游玩"
+												}
+												ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+													renderCircleKey(c, "A", true)
+													ui.Text(c, actLabel).FontSize(11).Bold().TextColor(ui.Hex("#F8FAFC"))
+												})
+											}
+										})
+									})
+								})
+							})
+
+							if card.Clicked() {
+								app.flashFocus = i
+								mygo.Haptics.Selection()
+								app.triggerFlashPrimaryAction(i)
+							}
+						}
+					})
+				}
+			}
+
+			// 3. 当前聚焦游戏的按键说明提示条
+			if app.flashFocus >= 0 && app.flashFocus < len(app.flashGames) {
+				sel := app.flashGames[app.flashFocus]
+				hint := sel.ControlSummary
+				if hint == "" {
+					hint = "按 A 下载游戏与专属 Steam Deck 手柄配置"
+				}
+				ui.Row(c).
+					WidthPercent(100).
+					AlignItems(ui.Center).
+					Padding(10, 16).
+					Radius(12).
+					Background(ui.RGBA(22, 29, 43, 0.78)).
+					Border(1, ui.RGBA(255, 255, 255, 0.08)).
+					Gap(10).
+					Children(func() {
+						ui.Text(c, "按键说明").FontSize(12).Bold().TextColor(ui.Hex("#7DD3FC"))
+						ui.Text(c, hint).FontSize(12).TextColor(ui.Hex("#CBD5E1"))
+					})
+			}
 		})
 	})
 }

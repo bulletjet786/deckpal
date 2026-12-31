@@ -66,6 +66,7 @@ const (
 )
 
 const siteGridCols = 3
+const flashGridCols = 3
 
 type AppState struct {
 	win        *mygo.Window
@@ -137,15 +138,21 @@ type AppState struct {
 	sites     []sites.Site
 	siteFocus int
 
-	// Embedded Flash / Ruffle Module (Native Linux Vulkan + uinput on SteamOS)
-	flashGames     []flash.Game
-	flashFocus     int
-	flashSession   *flash.NativeSession
-	flashLaunching bool
-	flashRomsDir   string
+	// Embedded Flash / Ruffle Module (Native Linux Vulkan + uinput on SteamOS, R2 on-demand ROMs)
+	flashStore            *flash.Store
+	flashGames            []flash.Game
+	flashFocus            int
+	flashCoverCache       map[string]*ui.Bitmap
+	flashSyncing          bool
+	flashDownloadingID    string
+	flashDownloadProgress string
+	flashSession          *flash.NativeSession
+	flashLaunching        bool
+	flashRomsDir          string
 }
 
 func newAppState() *AppState {
+	fStore := flash.NewStore("", "")
 	app := &AppState{
 		currentTab:      TabFiles,
 		statusMsg:       "",
@@ -154,8 +161,10 @@ func newAppState() *AppState {
 		isDesktopMode:   clash.IsDesktopMode(),
 		hasUserPassword: clash.HasUserPassword(),
 		sites:           sites.DefaultSites(),
+		flashStore:      fStore,
 		flashRomsDir:    flash.DefaultRomsDir(),
-		flashGames:      flash.ListGames(flash.DefaultRomsDir()),
+		flashGames:      fStore.LoadLocalGames(),
+		flashCoverCache: make(map[string]*ui.Bitmap),
 	}
 
 	// 从 mygo/plugins/preferences 加载持久化设置（默认关闭开发者选项与网络加速界面）
@@ -178,6 +187,7 @@ func newAppState() *AppState {
 		app.refreshClashStatus()
 	}
 	app.initFileManager()
+	app.syncFlashCatalog(false)
 	return app
 }
 
@@ -200,6 +210,9 @@ func (app *AppState) switchTab(target Tab) {
 	app.closeQRPush()
 	app.fmCloseReceive()
 	mygo.Haptics.Selection()
+	if target == TabFlash && len(app.flashGames) == 0 && !app.flashSyncing {
+		app.syncFlashCatalog(false)
+	}
 }
 
 func (app *AppState) switchTabByOffset(offset int) {
@@ -340,12 +353,84 @@ func (app *AppState) openSite(idx int) {
 	}
 }
 
-func (app *AppState) refreshFlashGames() {
-	app.flashGames = flash.ListGames(app.flashRomsDir)
-	if app.flashFocus >= len(app.flashGames) {
-		app.flashFocus = 0
+func (app *AppState) syncFlashCatalog(userInitiated bool) {
+	if app.flashStore == nil || app.flashSyncing {
+		return
 	}
-	app.statusMsg = fmt.Sprintf("已加载 %d 款 Flash 游戏（内置 Ruffle 原生内核）", len(app.flashGames))
+	app.flashSyncing = true
+	if userInitiated {
+		app.statusMsg = "正在从云端同步 Flash 游戏目录..."
+	}
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+
+		games, err := app.flashStore.SyncCatalog(ctx)
+		if app.win != nil {
+			app.win.Update(func() {
+				app.flashSyncing = false
+				app.flashGames = games
+				if app.flashFocus >= len(app.flashGames) {
+					app.flashFocus = 0
+				}
+				if err != nil {
+					if userInitiated {
+						app.statusMsg = fmt.Sprintf("云端目录同步失败，已显示本地缓存 (%v)", err)
+					}
+				} else if userInitiated {
+					app.statusMsg = fmt.Sprintf("已同步 %d 款 Flash 游戏", len(games))
+					mygo.Haptics.Light()
+				}
+			})
+		} else {
+			app.flashSyncing = false
+			app.flashGames = games
+		}
+		app.loadFlashCovers(games)
+	}()
+}
+
+func (app *AppState) loadFlashCovers(games []flash.Game) {
+	if app.flashStore == nil {
+		return
+	}
+	for _, g := range games {
+		game := g
+		if game.CoverRelPath == "" && game.CoverPath == "" {
+			continue
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			coverPath, err := app.flashStore.EnsureCover(ctx, game)
+			if err != nil || coverPath == "" {
+				return
+			}
+			data, err := os.ReadFile(coverPath)
+			if err != nil {
+				return
+			}
+			bm, err := ui.DecodeBitmap(data)
+			if err != nil {
+				return
+			}
+			if app.win != nil {
+				app.win.Update(func() {
+					if app.flashCoverCache == nil {
+						app.flashCoverCache = make(map[string]*ui.Bitmap)
+					}
+					app.flashCoverCache[game.ID] = bm
+					for i := range app.flashGames {
+						if app.flashGames[i].ID == game.ID {
+							app.flashGames[i].CoverPath = coverPath
+							break
+						}
+					}
+				})
+			}
+		}()
+	}
 }
 
 func (app *AppState) stopFlashNative() {
@@ -354,12 +439,99 @@ func (app *AppState) stopFlashNative() {
 	}
 }
 
-func (app *AppState) launchFlashGame(idx int) {
+func (app *AppState) triggerFlashPrimaryAction(idx int) {
 	if idx < 0 || idx >= len(app.flashGames) {
 		return
 	}
 	game := app.flashGames[idx]
 
+	if app.flashDownloadingID != "" {
+		app.statusMsg = "正在下载游戏资源，请稍候..."
+		return
+	}
+
+	// Not installed yet or remote has newer version -> download game.json + game.swf from R2
+	if !game.Installed || game.HasUpdate {
+		app.downloadFlashGame(game)
+		return
+	}
+
+	// Installed -> resolve local game.json + launch native Ruffle fullscreen
+	app.launchFlashGame(game)
+}
+
+func (app *AppState) downloadFlashGame(game flash.Game) {
+	if app.flashStore == nil || app.flashDownloadingID != "" {
+		return
+	}
+	app.flashDownloadingID = game.ID
+	app.flashDownloadProgress = "连接中..."
+	if game.HasUpdate {
+		app.statusMsg = fmt.Sprintf("正在更新《%s》...", game.Name)
+	} else {
+		app.statusMsg = fmt.Sprintf("正在下载《%s》...", game.Name)
+	}
+	mygo.Haptics.Selection()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+
+		installed, err := app.flashStore.InstallGame(ctx, game, func(downloaded, total int64) {
+			progress := flash.FormatBytes(downloaded)
+			if total > 0 {
+				pct := downloaded * 100 / total
+				progress = fmt.Sprintf("%d%% · %s / %s", pct, flash.FormatBytes(downloaded), flash.FormatBytes(total))
+			}
+			if app.win != nil {
+				app.win.Update(func() {
+					app.flashDownloadProgress = progress
+					app.statusMsg = fmt.Sprintf("正在下载《%s》 %s", game.Name, progress)
+				})
+			}
+		})
+
+		refreshed := app.flashStore.LoadLocalGames()
+		if app.win != nil {
+			app.win.Update(func() {
+				app.flashDownloadingID = ""
+				app.flashDownloadProgress = ""
+				app.flashGames = refreshed
+				if err != nil {
+					app.statusMsg = fmt.Sprintf("下载《%s》失败: %v", game.Name, err)
+					return
+				}
+				app.statusMsg = fmt.Sprintf("《%s》已就绪！再次按 A 立即全屏游玩", installed.Name)
+				mygo.Haptics.Success()
+			})
+		}
+		if err == nil {
+			app.loadFlashCovers(refreshed)
+		}
+	}()
+}
+
+func (app *AppState) triggerFlashUninstall(idx int) {
+	if idx < 0 || idx >= len(app.flashGames) {
+		return
+	}
+	if app.flashDownloadingID != "" || app.flashSession != nil || app.flashLaunching {
+		return
+	}
+	game := app.flashGames[idx]
+	if !game.Installed || game.Custom {
+		return
+	}
+	if err := app.flashStore.UninstallGame(game.ID); err != nil {
+		app.statusMsg = fmt.Sprintf("删除《%s》失败: %v", game.Name, err)
+		return
+	}
+	app.flashGames = app.flashStore.LoadLocalGames()
+	app.statusMsg = fmt.Sprintf("已清理《%s》本地文件，可随时按 A 重新下载", game.Name)
+	mygo.Haptics.Light()
+}
+
+func (app *AppState) launchFlashGame(game flash.Game) {
 	if !flash.HasEmbeddedNativeRuffle {
 		app.statusMsg = "当前构建未包含 Linux 原生 Ruffle 内核，请在 Steam Deck (SteamOS) 上运行"
 		return
@@ -368,12 +540,18 @@ func (app *AppState) launchFlashGame(idx int) {
 		app.statusMsg = fmt.Sprintf("《%s》正在运行中，同时按 Select + Start 可退出返回", game.Name)
 		return
 	}
+	resolved, err := app.flashStore.ResolveForLaunch(game)
+	if err != nil {
+		app.statusMsg = fmt.Sprintf("无法启动《%s》: %v", game.Name, err)
+		return
+	}
+
 	app.flashLaunching = true
-	app.statusMsg = fmt.Sprintf("正在启动《%s》（内置 Ruffle 原生全屏引擎）...", game.Name)
+	app.statusMsg = fmt.Sprintf("正在启动《%s》（内置 Ruffle 原生全屏引擎）...", resolved.Name)
 	mygo.Haptics.Selection()
 
 	go func() {
-		sess, err := flash.LaunchNative(game, func(exitErr error) {
+		sess, err := flash.LaunchNative(resolved, func(exitErr error) {
 			if app.win != nil {
 				app.win.Update(func() {
 					app.flashSession = nil
@@ -381,7 +559,7 @@ func (app *AppState) launchFlashGame(idx int) {
 					if exitErr != nil {
 						log.Printf("[flash] native ruffle exited: %v", exitErr)
 					}
-					app.statusMsg = fmt.Sprintf("已退出《%s》，欢迎回到 Deck 搭子", game.Name)
+					app.statusMsg = fmt.Sprintf("已退出《%s》，欢迎回到 Deck 搭子", resolved.Name)
 				})
 			}
 		})
@@ -389,11 +567,11 @@ func (app *AppState) launchFlashGame(idx int) {
 			app.win.Update(func() {
 				app.flashLaunching = false
 				if err != nil {
-					app.statusMsg = fmt.Sprintf("启动《%s》失败: %v", game.Name, err)
+					app.statusMsg = fmt.Sprintf("启动《%s》失败: %v", resolved.Name, err)
 					return
 				}
 				app.flashSession = sess
-				app.statusMsg = fmt.Sprintf("《%s》运行中 · 同时按 Select + Start 退出返回", game.Name)
+				app.statusMsg = fmt.Sprintf("《%s》运行中 · 同时按 Select + Start 退出返回", resolved.Name)
 				mygo.Haptics.Success()
 			})
 		}
@@ -1010,8 +1188,7 @@ func (app *AppState) startGamepadPoller() {
 					})
 				} else if app.currentTab == TabFlash && app.win != nil {
 					app.win.Update(func() {
-						app.refreshFlashGames()
-						mygo.Haptics.Light()
+						app.syncFlashCatalog(true)
 					})
 				}
 			}
@@ -1027,7 +1204,7 @@ func (app *AppState) startGamepadPoller() {
 						case TabSites:
 							app.openSite(app.siteFocus)
 						case TabFlash:
-							app.launchFlashGame(app.flashFocus)
+							app.triggerFlashPrimaryAction(app.flashFocus)
 						case TabClash:
 							if app.qrOpen {
 								return
@@ -1102,6 +1279,12 @@ func (app *AppState) startGamepadPoller() {
 							app.fmPaste()
 						})
 					}
+				case TabFlash:
+					if app.win != nil {
+						app.win.Update(func() {
+							app.triggerFlashUninstall(app.flashFocus)
+						})
+					}
 				}
 			}
 
@@ -1137,10 +1320,14 @@ func (app *AppState) startGamepadPoller() {
 						case TabFlash:
 							if len(app.flashGames) > 0 {
 								prev := app.flashFocus
-								if (goLeft || goUp) && app.flashFocus > 0 {
+								if goLeft && app.flashFocus > 0 {
 									app.flashFocus--
-								} else if (goRight || goDown) && app.flashFocus < len(app.flashGames)-1 {
+								} else if goRight && app.flashFocus < len(app.flashGames)-1 {
 									app.flashFocus++
+								} else if goUp && app.flashFocus >= flashGridCols {
+									app.flashFocus -= flashGridCols
+								} else if goDown && app.flashFocus+flashGridCols < len(app.flashGames) {
+									app.flashFocus += flashGridCols
 								}
 								if app.flashFocus != prev {
 									mygo.Haptics.Selection()
@@ -1353,14 +1540,19 @@ func newRootCmd() *cobra.Command {
 func newFlashPlayCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "flash-play [game-id]",
-		Short: "Launch a built-in or custom Flash game directly with the embedded native Ruffle runtime",
+		Short: "Download (if needed) and launch a Flash game directly with the embedded native Ruffle runtime",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			gameID := "yanlong1"
 			if len(args) > 0 && args[0] != "" {
 				gameID = args[0]
 			}
-			games := flash.ListGames(flash.DefaultRomsDir())
+			store := flash.NewStore("", "")
+			ctx := context.Background()
+			games, syncErr := store.SyncCatalog(ctx)
+			if syncErr != nil {
+				log.Printf("[flash] catalog sync warning: %v", syncErr)
+			}
 			var target *flash.Game
 			for i := range games {
 				if games[i].ID == gameID {
@@ -1371,11 +1563,23 @@ func newFlashPlayCmd() *cobra.Command {
 			if target == nil {
 				return fmt.Errorf("unknown Flash game %q", gameID)
 			}
-			sess, err := flash.LaunchNative(*target, nil)
+			if !target.Installed || target.HasUpdate {
+				fmt.Printf("DOWNLOADING %s...\n", target.Name)
+				installed, err := store.InstallGame(ctx, *target, nil)
+				if err != nil {
+					return err
+				}
+				target = &installed
+			}
+			resolved, err := store.ResolveForLaunch(*target)
 			if err != nil {
 				return err
 			}
-			fmt.Printf("LAUNCHED %s (pid=%d log=%s)\n", target.Name, sess.Cmd.Process.Pid, sess.LogPath)
+			sess, err := flash.LaunchNative(resolved, nil)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("LAUNCHED %s (pid=%d log=%s)\n", resolved.Name, sess.Cmd.Process.Pid, sess.LogPath)
 			return sess.Wait()
 		},
 	}
@@ -1423,6 +1627,8 @@ func runGUI() error {
 
 		// 启动后台原生手柄监听服务
 		app.startGamepadPoller()
+		// 窗口就绪后异步加载已有缓存封面
+		app.loadFlashCovers(app.flashGames)
 	})
 
 	log.Println("[DeckPal] Entering App.Run()...")

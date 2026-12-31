@@ -46,12 +46,6 @@ func NativeRuffleBinPath() string {
 	return filepath.Join(home, ".local", "share", "deckpal", "bin", "ruffle")
 }
 
-// BuiltinRomsDir returns the internal directory used to materialize embedded .swf ROMs for native Ruffle.
-func BuiltinRomsDir() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "share", "deckpal", "flash", "builtin")
-}
-
 // ExtractNativeRuffle unpacks the embedded Linux Ruffle binary atomically if missing or outdated.
 func ExtractNativeRuffle() (string, error) {
 	if !HasEmbeddedNativeRuffle || len(RuffleLinuxGz) == 0 {
@@ -102,46 +96,15 @@ func ExtractNativeRuffle() (string, error) {
 	return binPath, nil
 }
 
-// MaterializeROM returns an on-disk .swf path for the given Game (extracting embedded built-in ROMs if needed).
+// MaterializeROM validates that the game's on-disk .swf path exists and has a valid SWF header.
 func MaterializeROM(game Game) (string, error) {
-	if !game.Builtin {
-		if game.FilePath == "" {
-			return "", fmt.Errorf("custom game %q missing file path", game.ID)
-		}
-		return game.FilePath, nil
+	if strings.TrimSpace(game.FilePath) == "" {
+		return "", fmt.Errorf("游戏 %q 尚未下载到本地", game.Name)
 	}
-
-	var data []byte
-	switch game.ID {
-	case "yanlong1":
-		data = Yanlong1SWF
-	case "goldminer":
-		data = GoldMinerSWF
-	default:
-		return "", fmt.Errorf("unknown built-in ROM %q", game.ID)
+	if err := validateSWFFile(game.FilePath); err != nil {
+		return "", fmt.Errorf("本地 SWF 文件无效: %w", err)
 	}
-	if err := ValidateSWFHeader(data); err != nil {
-		return "", err
-	}
-
-	dir := BuiltinRomsDir()
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return "", fmt.Errorf("create builtin roms dir: %w", err)
-	}
-	swfPath := filepath.Join(dir, game.ID+".swf")
-	if fi, err := os.Stat(swfPath); err == nil && fi.Size() == int64(len(data)) {
-		return swfPath, nil
-	}
-
-	tmpPath := swfPath + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
-		return "", fmt.Errorf("write builtin rom: %w", err)
-	}
-	if err := os.Rename(tmpPath, swfPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return "", err
-	}
-	return swfPath, nil
+	return game.FilePath, nil
 }
 
 // BuildNativeRuffleArgs constructs the fullscreen CLI argument list for native Ruffle.

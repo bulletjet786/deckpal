@@ -2,61 +2,74 @@ package flash
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 )
 
 // KeyBinding maps a Steam Deck gamepad control to a Flash keyboard key (dispatched via uinput).
 type KeyBinding struct {
-	Gamepad string // e.g. dpad_up, dpad_down, dpad_left, dpad_right, a, b, x, y, l1, r1, r2, start
-	Key     string // key name mapped by linuxKeyCode
-	Label   string // Human-readable action label in Chinese
+	Gamepad string `json:"gamepad"` // e.g. dpad_up, dpad_down, dpad_left, dpad_right, a, b, x, y, l1, r1, r2, start
+	Key     string `json:"key"`     // key name mapped by linuxKeyCode
+	Label   string `json:"label"`   // Human-readable action label in Chinese
 }
 
-// Game represents a playable Flash ROM launched via the embedded native Ruffle runtime.
+// Catalog is the lightweight remote index at <BaseURL>/catalog.json used to render the grid view.
+// Per-game details such as keymap and sha256 live inside each game's own directory (games/<id>/game.json).
+type Catalog struct {
+	Version int            `json:"version"`
+	Games   []CatalogEntry `json:"games"`
+}
+
+// CatalogEntry holds the minimal display metadata for a single game card in catalog.json.
+type CatalogEntry struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Badge       string `json:"badge"`
+	Subtitle    string `json:"subtitle"`
+	AccentColor string `json:"accentColor"`
+	Version     int    `json:"version"`
+	SWFSize     int64  `json:"swfSize"`
+	Cover       string `json:"cover"`    // relative path e.g. "games/yanlong1/cover.jpg"
+	Manifest    string `json:"manifest"` // relative path e.g. "games/yanlong1/game.json"
+}
+
+// GameManifest is the self-contained per-game configuration stored at games/<id>/game.json
+// both on R2 and locally in ~/.local/share/deckpal/flash/games/<id>/game.json.
+type GameManifest struct {
+	ID             string       `json:"id"`
+	Name           string       `json:"name"`
+	Badge          string       `json:"badge"`
+	Subtitle       string       `json:"subtitle"`
+	AccentColor    string       `json:"accentColor"`
+	Version        int          `json:"version"`
+	SWF            string       `json:"swf"` // filename inside game dir, e.g. "game.swf"
+	SWFSize        int64        `json:"swfSize"`
+	SHA256         string       `json:"sha256"`
+	ControlSummary string       `json:"controlSummary"`
+	Keymap         []KeyBinding `json:"keymap"`
+}
+
+// Game represents a merged runtime entry shown in DeckPal's Flash Grid View.
 type Game struct {
-	ID             string
-	Name           string
-	Badge          string
-	Subtitle       string
-	AccentColor    string
-	Builtin        bool
-	FilePath       string
-	ControlSummary string
-	Keymap         []KeyBinding
+	ID               string
+	Name             string
+	Badge            string
+	Subtitle         string
+	AccentColor      string
+	Version          int   // latest known remote version (0 for custom-only ROMs)
+	InstalledVersion int   // local installed game.json version
+	SWFSize          int64 // expected or on-disk SWF size in bytes
+	CoverRelPath     string
+	ManifestRelPath  string
+	CoverPath        string // local cached cover image path if present
+	FilePath         string // local on-disk .swf path when installed or custom
+	Installed        bool
+	HasUpdate        bool
+	Custom           bool
+	ControlSummary   string
+	Keymap           []KeyBinding
 }
 
-// DefaultRomsDir returns the local directory where users can drop custom .swf files.
-func DefaultRomsDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return ""
-	}
-	return filepath.Join(home, ".local", "share", "deckpal", "flash", "roms")
-}
-
-// Yanlong1Keymap returns the verified keyboard mapping for 《炎龙传说 1.0》:
-// WASD move, J attack, K jump, L sub-attack, I skill panel.
-func Yanlong1Keymap() []KeyBinding {
-	return []KeyBinding{
-		{Gamepad: "dpad_up", Key: "w", Label: "上"},
-		{Gamepad: "dpad_down", Key: "s", Label: "下"},
-		{Gamepad: "dpad_left", Key: "a", Label: "左"},
-		{Gamepad: "dpad_right", Key: "d", Label: "右"},
-		{Gamepad: "x", Key: "j", Label: "攻击"},
-		{Gamepad: "a", Key: "k", Label: "跳跃"},
-		{Gamepad: "b", Key: "l", Label: "副攻击"},
-		{Gamepad: "y", Key: "i", Label: "技能面板"},
-		{Gamepad: "r1", Key: "j", Label: "攻击"},
-		{Gamepad: "r2", Key: "l", Label: "副攻击"},
-		{Gamepad: "l1", Key: "i", Label: "技能面板"},
-		{Gamepad: "start", Key: "Enter", Label: "确认/暂停"},
-	}
-}
-
-// GenericFlashKeymap returns a sensible default keymap for user-supplied Flash games.
+// GenericFlashKeymap returns a sensible default keymap for user-supplied drop-in .swf files.
 func GenericFlashKeymap() []KeyBinding {
 	return []KeyBinding{
 		{Gamepad: "dpad_up", Key: "ArrowUp", Label: "上"},
@@ -69,93 +82,6 @@ func GenericFlashKeymap() []KeyBinding {
 		{Gamepad: "y", Key: "l", Label: "技能(L)"},
 		{Gamepad: "start", Key: "Enter", Label: "开始/暂停"},
 	}
-}
-
-// GoldMinerKeymap returns the verified keyboard mapping for 《黄金矿工》中文版:
-// ArrowDown drops the claw, ArrowUp throws dynamite.
-func GoldMinerKeymap() []KeyBinding {
-	return []KeyBinding{
-		{Gamepad: "dpad_down", Key: "ArrowDown", Label: "放钩子"},
-		{Gamepad: "a", Key: "ArrowDown", Label: "放钩子"},
-		{Gamepad: "r2", Key: "ArrowDown", Label: "放钩子"},
-		{Gamepad: "dpad_up", Key: "ArrowUp", Label: "丢炸药"},
-		{Gamepad: "x", Key: "ArrowUp", Label: "丢炸药"},
-		{Gamepad: "b", Key: "ArrowUp", Label: "丢炸药"},
-		{Gamepad: "r1", Key: "ArrowUp", Label: "丢炸药"},
-		{Gamepad: "start", Key: "Enter", Label: "确认"},
-	}
-}
-
-// DefaultGames returns the built-in Flash games embedded in DeckPal.
-func DefaultGames() []Game {
-	return []Game{
-		{
-			ID:             "yanlong1",
-			Name:           "炎龙传说 1.0",
-			Badge:          "动作",
-			Subtitle:       "经典国产横版动作格斗 · 内置 Ruffle 原生内核离线运行",
-			AccentColor:    "#F97316",
-			Builtin:        true,
-			ControlSummary: "左摇杆/十字键=移动 · X=攻击 · A=跳跃 · B=副攻击 · Y=技能 · 右摇杆+L2=鼠标点击 · Select+Start=退出",
-			Keymap:         Yanlong1Keymap(),
-		},
-		{
-			ID:             "goldminer",
-			Name:           "黄金矿工",
-			Badge:          "休闲",
-			Subtitle:       "经典中文挖矿小游戏 · 抓大金块赢高分",
-			AccentColor:    "#EAB308",
-			Builtin:        true,
-			ControlSummary: "右摇杆+L2(或触屏)=点开始/买道具 · A/下=放钩子 · X/B/上=丢炸药 · Select+Start=退出",
-			Keymap:         GoldMinerKeymap(),
-		},
-	}
-}
-
-// ListGames returns built-in games plus any valid .swf ROMs found in romsDir.
-func ListGames(romsDir string) []Game {
-	games := DefaultGames()
-	if romsDir == "" {
-		return games
-	}
-
-	entries, err := os.ReadDir(romsDir)
-	if err != nil {
-		return games
-	}
-
-	var custom []Game
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if !strings.EqualFold(filepath.Ext(name), ".swf") {
-			continue
-		}
-		base := strings.TrimSuffix(name, filepath.Ext(name))
-		id := sanitizeGameID(base)
-		if id == "" || id == "yanlong1" || id == "goldminer" {
-			continue
-		}
-		fullPath := filepath.Join(romsDir, name)
-		custom = append(custom, Game{
-			ID:             id,
-			Name:           base,
-			Badge:          "SWF",
-			Subtitle:       "本地自定义 Flash ROM",
-			AccentColor:    "#38BDF8",
-			Builtin:        false,
-			FilePath:       fullPath,
-			ControlSummary: "方向键/左摇杆=移动 · X/A/B/Y=动作 · 右摇杆+L2=鼠标点击 · Select+Start=退出",
-			Keymap:         GenericFlashKeymap(),
-		})
-	}
-
-	sort.Slice(custom, func(i, j int) bool {
-		return custom[i].Name < custom[j].Name
-	})
-	return append(games, custom...)
 }
 
 func sanitizeGameID(raw string) string {
@@ -182,4 +108,20 @@ func ValidateSWFHeader(data []byte) error {
 	default:
 		return fmt.Errorf("invalid SWF magic header %q", sig)
 	}
+}
+
+// FormatBytes formats a byte size cleanly for Flash game card badges (e.g. "115 KB", "4.7 MB").
+func FormatBytes(n int64) string {
+	if n <= 0 {
+		return ""
+	}
+	const mb = 1024 * 1024
+	const kb = 1024
+	if n >= mb {
+		return fmt.Sprintf("%.1f MB", float64(n)/float64(mb))
+	}
+	if n >= kb {
+		return fmt.Sprintf("%d KB", (n+kb/2)/kb)
+	}
+	return fmt.Sprintf("%d B", n)
 }
