@@ -1665,7 +1665,7 @@ func (app *AppState) viewFlash(c *ui.Context) {
 				}
 			}
 
-			ui.Row(c).WidthPercent(100).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row(c).WidthPercent(100).AlignItems(ui.Center).Gap(6).Children(func() {
 				renderKeyCap(c, "L2")
 				for _, cat := range flashCategoryOrder {
 					category := cat
@@ -1673,7 +1673,7 @@ func (app *AppState) viewFlash(c *ui.Context) {
 					cnt := app.flashCategoryCount(category)
 					label := fmt.Sprintf("%s %d", category, cnt)
 					pill := ui.ButtonBase(c).
-						Padding(5, 12).
+						Padding(4, 10).
 						Radius(999)
 					if active {
 						pill.LinearGradient(ui.LinearGradient{
@@ -1690,7 +1690,7 @@ func (app *AppState) viewFlash(c *ui.Context) {
 						if active {
 							fg = ui.Hex("#FFFFFF")
 						}
-						ui.Text(c, label).FontSize(12).Bold().TextColor(fg)
+						ui.Text(c, label).FontSize(11).Bold().TextColor(fg)
 					})
 					if pill.Clicked() {
 						app.setFlashCategory(category)
